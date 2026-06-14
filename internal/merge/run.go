@@ -4,7 +4,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 )
+
+func isLockFile(filename string) bool {
+	name := strings.ToLower(filepath.Base(filename))
+	return name == "package-lock.json" || name == "yarn.lock" || name == "go.sum" || name == "poetry.lock"
+}
 
 func Run(args []string) error {
 	if len(args) < 3 {
@@ -14,6 +21,11 @@ func Run(args []string) error {
 	baseFile := args[0]
 	localFile := args[1]
 	masterFile := args[2]
+
+	if isLockFile(baseFile) || isLockFile(localFile) || isLockFile(masterFile) {
+		logInfo("skipping AI merge for lockfile; deferring to standard Git")
+		return fmt.Errorf("async-merge: lockfile detected; fallback to standard Git merge")
+	}
 
 	logInfo(fmt.Sprintf("processing merge for %s, %s, and %s", baseFile, localFile, masterFile))
 	logInfo("running mergiraf for structural resolution")
@@ -27,7 +39,7 @@ func Run(args []string) error {
 			return fmt.Errorf("async-merge: error: failed to write mergiraf output: %w", writeErr)
 		}
 
-		if !isValidSyntax(string(output)) {
+		if !isValidSyntax(string(output), localFile) {
 			return fmt.Errorf("async-merge: error: mergiraf output failed syntax validation")
 		}
 
@@ -57,7 +69,7 @@ Output ONLY the valid, merged code inside <merged> tags. Do not explain.
 	}
 
 	logInfo("validating generated output")
-	if !isValidSyntax(resolvedCode) {
+	if !isValidSyntax(resolvedCode, localFile) {
 		return fmt.Errorf("async-merge: error: generated output failed syntax validation")
 	}
 

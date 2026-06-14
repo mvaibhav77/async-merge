@@ -5,6 +5,8 @@ import (
 	"os"
 
 	"async-merge/internal/merge"
+
+	_ "github.com/joho/godotenv/autoload"
 )
 
 func main() {
