@@ -10,7 +10,11 @@ import (
 
 func isLockFile(filename string) bool {
 	name := strings.ToLower(filepath.Base(filename))
-	return name == "package-lock.json" || name == "yarn.lock" || name == "go.sum" || name == "poetry.lock"
+	return name == "package-lock.json" || 
+	       name == "yarn.lock" || 
+		   name == "go.sum" || 
+		   name == "poetry.lock" || 
+		   name == "pnpm-lock.yaml"
 }
 
 func Run(args []string) error {

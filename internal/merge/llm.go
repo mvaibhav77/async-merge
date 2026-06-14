@@ -192,20 +192,21 @@ func resolveWithGroq(prompt string) (string, error) {
 }
 
 func cleanLLMOutput(raw string) string {
-	reXML := regexp.MustCompile(`(?s)<merged>\s*(.*?)\s*(</merged>|$)`)
-	xmlMatches := reXML.FindStringSubmatch(raw)
+  reXML := regexp.MustCompile(`(?s)<merged>\s*(.*?)\s*(</merged>|$)`)
+  xmlMatches := reXML.FindStringSubmatch(raw)
 
-	code := raw
-	if len(xmlMatches) > 1 {
-		code = xmlMatches[1]
-	}
+  code := raw
+  if len(xmlMatches) > 1 {
+    code = xmlMatches[1]
+  }
 
-	trimmed := strings.TrimSpace(code)
-	reFences := regexp.MustCompile("(?s)^```[^\\n]*\\s*(.*?)\\s*```$")
-	fenceMatches := reFences.FindStringSubmatch(trimmed)
-	if len(fenceMatches) > 1 {
-		return strings.TrimSpace(fenceMatches[1])
-	}
+  trimmed := strings.TrimSpace(code)
+  
+	reFences := regexp.MustCompile("(?s)```[^\\n]*\\s*(.*?)\\s*```")
+  fenceMatches := reFences.FindStringSubmatch(trimmed)
+  if len(fenceMatches) > 1 {
+    return strings.TrimSpace(fenceMatches[1])
+  }
 
-	return trimmed
+  return trimmed
 }
