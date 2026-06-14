@@ -1,4 +1,4 @@
-package engine
+package syntax
 
 import (
 	"testing"
@@ -21,7 +21,7 @@ func TestIsLockFile(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.filename, func(t *testing.T) {
-			got := isLockFile(tt.filename)
+			got := IsLockFile(tt.filename)
 			if got != tt.want {
 				t.Errorf("isLockFile(%q) = %v, want %v", tt.filename, got, tt.want)
 			}

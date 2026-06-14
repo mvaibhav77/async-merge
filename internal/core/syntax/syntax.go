@@ -126,3 +126,12 @@ func IsValidSyntax(code string, filename string) bool {
 
 	return !tree.RootNode().HasError()
 }
+
+func IsLockFile(filename string) bool {
+	name := strings.ToLower(filepath.Base(filename))
+	return name == "package-lock.json" || 
+	       name == "yarn.lock" || 
+		   name == "go.sum" || 
+		   name == "poetry.lock" || 
+		   name == "pnpm-lock.yaml"
+}

@@ -4,23 +4,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
 
-	"async-merge/internal/ui"
-	"async-merge/internal/ai"
-	"async-merge/internal/syntax"
-
+	"async-merge/internal/core/ai"
+	"async-merge/internal/core/syntax"
+	"async-merge/internal/core/ui"
 )
-
-func isLockFile(filename string) bool {
-	name := strings.ToLower(filepath.Base(filename))
-	return name == "package-lock.json" || 
-	       name == "yarn.lock" || 
-		   name == "go.sum" || 
-		   name == "poetry.lock" || 
-		   name == "pnpm-lock.yaml"
-}
 
 func Run(args []string) error {
 	if len(args) < 3 {
@@ -31,7 +19,7 @@ func Run(args []string) error {
 	localFile := args[1]
 	masterFile := args[2]
 
-	if isLockFile(baseFile) || isLockFile(localFile) || isLockFile(masterFile) {
+	if syntax.IsLockFile(baseFile) || syntax.IsLockFile(localFile) || syntax.IsLockFile(masterFile) {
 		ui.LogInfo("skipping AI merge for lockfile; deferring to standard Git")
 		return fmt.Errorf("async-merge: lockfile detected; fallback to standard Git merge")
 	}
@@ -89,4 +77,15 @@ Output ONLY the valid, merged code inside <merged> tags. Do not explain.
 
 	ui.LogInfo(fmt.Sprintf("merge result saved to %s", localFile))
 	return nil
+}
+
+func RunGitMerge(args []string) int {
+    // 1. Run mergiraf
+    // 2. Fall back to LLM if needed
+    // 3. Return exit code (0 or 1)
+    return 0
+}
+
+func RunCLI(args []string) {
+    // Parse flags, handle "install" command, change default models, etc.
 }
