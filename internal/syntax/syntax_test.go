@@ -1,4 +1,4 @@
-package merge
+package syntax
 
 import (
 	"testing"
@@ -79,7 +79,7 @@ func TestUniversalASTValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := isValidSyntax(tt.code, tt.filename)
+			got := IsValidSyntax(tt.code, tt.filename)
 			if got != tt.want {
 				t.Errorf("isValidSyntax() for %s = %v, want %v", tt.filename, got, tt.want)
 			}

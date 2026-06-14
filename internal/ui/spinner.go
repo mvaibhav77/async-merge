@@ -1,4 +1,4 @@
-package merge
+package ui
 
 import (
 	"fmt"
@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func startSpinner(message string) func(finalMessage string) {
+func StartSpinner(message string) func(finalMessage string) {
 	done := make(chan struct{})
 	var once sync.Once
 	frames := []rune{'|', '/', '-', '\\'}

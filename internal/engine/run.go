@@ -1,4 +1,4 @@
-package merge
+package engine
 
 import (
 	"fmt"
@@ -6,6 +6,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"async-merge/internal/ui"
+	"async-merge/internal/ai"
+	"async-merge/internal/syntax"
+
 )
 
 func isLockFile(filename string) bool {
@@ -27,31 +32,31 @@ func Run(args []string) error {
 	masterFile := args[2]
 
 	if isLockFile(baseFile) || isLockFile(localFile) || isLockFile(masterFile) {
-		logInfo("skipping AI merge for lockfile; deferring to standard Git")
+		ui.LogInfo("skipping AI merge for lockfile; deferring to standard Git")
 		return fmt.Errorf("async-merge: lockfile detected; fallback to standard Git merge")
 	}
 
-	logInfo(fmt.Sprintf("processing merge for %s, %s, and %s", baseFile, localFile, masterFile))
-	logInfo("running mergiraf for structural resolution")
+	ui.LogInfo(fmt.Sprintf("processing merge for %s, %s, and %s", baseFile, localFile, masterFile))
+	ui.LogInfo("running mergiraf for structural resolution")
 
 	cmd := exec.Command("mergiraf", "merge", baseFile, localFile, masterFile)
 	output, err := cmd.CombinedOutput()
-	logInfo(fmt.Sprintf("mergiraf completed with status: %v", err))
+	ui.LogInfo(fmt.Sprintf("mergiraf completed with status: %v", err))
 
 	if err == nil {
 		if writeErr := os.WriteFile(localFile, output, 0644); writeErr != nil {
 			return fmt.Errorf("async-merge: error: failed to write mergiraf output: %w", writeErr)
 		}
 
-		if !isValidSyntax(string(output), localFile) {
+		if !syntax.IsValidSyntax(string(output), localFile) {
 			return fmt.Errorf("async-merge: error: mergiraf output failed syntax validation")
 		}
 
-		logInfo("structural merge resolved successfully")
+		ui.LogInfo("structural merge resolved successfully")
 		return nil
 	}
 
-	logInfo("structural merge required semantic resolution")
+	ui.LogInfo("structural merge required semantic resolution")
 
 	prompt := fmt.Sprintf(`You are a strict code merging engine. Resolve the Git conflict markers (<<<<<<<, =======, >>>>>>>) in this file.
 Keep the logic from BOTH branches.
@@ -64,24 +69,24 @@ Output ONLY the valid, merged code inside <merged> tags. Do not explain.
 <merged>
 `, string(output))
 
-	logInfo("requesting semantic resolution from language model")
-	stopSpinner := startSpinner("waiting for language model response")
-	resolvedCode, resolveErr := resolveWithLLM(prompt)
+	ui.LogInfo("requesting semantic resolution from language model")
+	stopSpinner := ui.StartSpinner("waiting for language model response")
+	resolvedCode, resolveErr := ai.ResolveWithLLM(prompt)
 	stopSpinner("language model response received")
 	if resolveErr != nil {
 		return fmt.Errorf("async-merge: error: language model resolution failed: %w", resolveErr)
 	}
 
-	logInfo("validating generated output")
-	if !isValidSyntax(resolvedCode, localFile) {
+	ui.LogInfo("validating generated output")
+	if !syntax.IsValidSyntax(resolvedCode, localFile) {
 		return fmt.Errorf("async-merge: error: generated output failed syntax validation")
 	}
 
-	logInfo("writing resolved merge result")
+	ui.LogInfo("writing resolved merge result")
 	if err := os.WriteFile(localFile, []byte(resolvedCode), 0644); err != nil {
 		return fmt.Errorf("async-merge: error: failed to write merged content: %w", err)
 	}
 
-	logInfo(fmt.Sprintf("merge result saved to %s", localFile))
+	ui.LogInfo(fmt.Sprintf("merge result saved to %s", localFile))
 	return nil
 }

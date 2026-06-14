@@ -1,14 +1,14 @@
-package merge
+package ui
 
 import (
 	"fmt"
 	"os"
 )
 
-func logInfo(message string) {
+func LogInfo(message string) {
 	fmt.Fprintf(os.Stderr, "async-merge: %s\n", message)
 }
 
-func logError(message string) {
+func LogError(message string) {
 	fmt.Fprintf(os.Stderr, "async-merge: error: %s\n", message)
 }

@@ -1,4 +1,4 @@
-package merge
+package ai
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"async-merge/internal/ui"
 )
 
 const systemPrompt = `You are an expert strict code merging engine. Resolve the Git conflict markers in the provided file.
@@ -52,22 +54,22 @@ type GroqResponse struct {
 	} `json:"choices"`
 }
 
-func resolveWithLLM(prompt string) (string, error) {
+func ResolveWithLLM(prompt string) (string, error) {
 	if os.Getenv("GROQ_API_KEY") != "" {
-		logInfo("attempting groq API resolution")
-		resolvedCode, err := resolveWithGroq(prompt)
+		ui.LogInfo("attempting groq API resolution")
+		resolvedCode, err := ResolveWithGroq(prompt)
 		if err == nil {
-			logInfo("✅ groq API call succeeded")
+			ui.LogInfo("✅ groq API call succeeded")
 			return resolvedCode, nil
 		}
 
-		logInfo(fmt.Sprintf("❌ groq API call failed (%v); falling back to ollama", err))
+		ui.LogInfo(fmt.Sprintf("❌ groq API call failed (%v); falling back to ollama", err))
 	}
 
-	return resolveWithOllama(prompt)
+	return ResolveWithOllama(prompt)
 }
 
-func resolveWithOllama(prompt string) (string, error) {
+func ResolveWithOllama(prompt string) (string, error) {
 	model := os.Getenv("OLLAMA_MODEL")
 	if model == "" {
 		model = "qwen2.5-coder"
@@ -78,7 +80,7 @@ func resolveWithOllama(prompt string) (string, error) {
 		endpoint = "http://localhost:11434/api/generate"
 	}
 
-	logInfo(fmt.Sprintf("attempting ollama API resolution (model=%s, endpoint=%s)", model, endpoint))
+	ui.LogInfo(fmt.Sprintf("attempting ollama API resolution (model=%s, endpoint=%s)", model, endpoint))
 
 	reqData := OllamaRequest{
 		Model:  model,
@@ -111,11 +113,11 @@ func resolveWithOllama(prompt string) (string, error) {
 		return "", err
 	}
 
-	logInfo("ollama API call succeeded")
+	ui.LogInfo("ollama API call succeeded")
 	return cleanLLMOutput(ollamaResp.Response), nil
 }
 
-func resolveWithGroq(prompt string) (string, error) {
+func ResolveWithGroq(prompt string) (string, error) {
 	apiKey := os.Getenv("GROQ_API_KEY")
 	if apiKey == "" {
 		return "", fmt.Errorf("GROQ_API_KEY is not set")
@@ -133,7 +135,7 @@ func resolveWithGroq(prompt string) (string, error) {
 		endpoint = "https://api.groq.com/openai/v1/chat/completions"
 	}
 
-	logInfo(fmt.Sprintf("groq: model=%s, endpoint=%s", model, endpoint))
+	ui.LogInfo(fmt.Sprintf("groq: model=%s, endpoint=%s", model, endpoint))
 
 	reqData := GroqRequest{
 		Model: model,
@@ -187,7 +189,7 @@ func resolveWithGroq(prompt string) (string, error) {
 		return "", fmt.Errorf("groq API returned no choices")
 	}
 
-	logInfo("groq API call succeeded")
+	ui.LogInfo("groq API call succeeded")
 	return cleanLLMOutput(groqResp.Choices[0].Message.Content), nil
 }
 
@@ -201,7 +203,7 @@ func cleanLLMOutput(raw string) string {
   }
 
   trimmed := strings.TrimSpace(code)
-  
+  ui.LogInfo(fmt.Sprintf("cleaning LLM output: %s", trimmed))
 	reFences := regexp.MustCompile("(?s)```[^\\n]*\\s*(.*?)\\s*```")
   fenceMatches := reFences.FindStringSubmatch(trimmed)
   if len(fenceMatches) > 1 {

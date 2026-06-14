@@ -13,7 +13,7 @@ func TestCLIExecution(t *testing.T) {
   masterFile := "testFiles/master.ts"
 
   // Run the exact command: go run main.go <base> <local> <master>
-  cmd := exec.Command("go", "run", "main.go", baseFile, localFile, masterFile)
+  cmd := exec.Command("go", "run", "./cmd/async-merge/main.go", baseFile, localFile, masterFile)
 
   // Capture the output. CombinedOutput captures both stdout and stderr (where logInfo writes)
   output, err := cmd.CombinedOutput()

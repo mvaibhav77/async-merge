@@ -1,4 +1,4 @@
-package merge
+package syntax
 
 import (
 	"context"
@@ -110,7 +110,7 @@ func getSitterLanguage(filename string) *sitter.Language {
 	}
 }
 
-func isValidSyntax(code string, filename string) bool {
+func IsValidSyntax(code string, filename string) bool {
 	lang := getSitterLanguage(filename)
 	if lang == nil {
 		return true
