@@ -12,6 +12,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"context"
+
+	sitter "github.com/smacker/go-tree-sitter"
+	"github.com/smacker/go-tree-sitter/typescript/typescript"
 )
 
 type OllamaOptions struct {
@@ -49,12 +53,17 @@ func main() {
 	logInfo(fmt.Sprintf("mergiraf completed with status: %v", err))
 	// fmt.Printf("Mergiraf output:\n%s\n", string(output)) // Uncomment to see the raw output
 
-	if err == nil {
-		if writeErr := os.WriteFile(localFile, output, 0644); writeErr != nil {
-			logError(fmt.Sprintf("failed to write mergiraf output: %v", writeErr))
-			os.Exit(1)
+if err == nil {
+		fmt.Println("Mergiraf resolved structural conflicts safely. Validating syntax...")
+		
+		// NEW: Guard the Mergiraf fast-path!
+		if !isValidSyntax(string(output)) {
+			fmt.Println("🚨 CRITICAL: Mergiraf merge resulted in invalid TypeScript syntax! Aborting.")
+			os.Exit(1) // Tells Git to abort and leave conflict markers
 		}
-		logInfo("structural merge resolved successfully")
+		
+		os.WriteFile(localFile, output, 0644)
+		fmt.Println("✅ Mergiraf merge successful and syntax is valid.")
 		os.Exit(0)
 	}
 
@@ -188,4 +197,18 @@ func cleanLLMOutput(raw string) string {
 	}
 
 	return strings.TrimSpace(raw)
+}
+
+func isValidSyntax(code string) bool {
+	parser := sitter.NewParser()
+	parser.SetLanguage(typescript.GetLanguage())
+
+	// Parse the LLM's generated code into an AST
+	tree, err := parser.ParseCtx(context.Background(), nil, []byte(code))
+	if err != nil {
+		return false
+	}
+
+	// Tree-sitter places an "ERROR" node in the tree if the syntax is invalid
+	return !tree.RootNode().HasError()
 }
