@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"async-merge/internal/ui"
+	"async-merge/internal/core/ui"
 )
 
 const systemPrompt = `You are an expert strict code merging engine. Resolve the Git conflict markers in the provided file.

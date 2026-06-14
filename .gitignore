@@ -1,4 +1,4 @@
 testFiles/**
 .env
 main
-async-merge
+dist
