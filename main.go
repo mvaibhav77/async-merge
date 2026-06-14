@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 )
 
 type OllamaOptions struct {
@@ -30,7 +32,7 @@ type OllamaResponse struct {
 
 func main() {
 	if len(os.Args) < 4 {
-		fmt.Println("Usage: async-merge <base> <local> <master>")
+		logError("usage: async-merge <base> <local> <master>")
 		os.Exit(1)
 	}
 
@@ -38,23 +40,25 @@ func main() {
 	localFile := os.Args[2]
 	masterFile := os.Args[3]
 
-	fmt.Println("async-merge intercepting conflict...")
+	logInfo(fmt.Sprintf("processing merge for %s, %s, and %s", baseFile, localFile, masterFile))
 
-	// FIX 1: Use CombinedOutput
+	logInfo("running mergiraf for structural resolution")
 	cmd := exec.Command("mergiraf", "merge", baseFile, localFile, masterFile)
 	output, err := cmd.CombinedOutput()
 
-	// FIX 2: Use Printf for %v formatting
-	fmt.Printf("Mergiraf Error state: %v\n", err)
-	// fmt.Printf("Mergiraf output:\n%s\n", string(output)) // Uncomment if you want to see the raw output
+	logInfo(fmt.Sprintf("mergiraf completed with status: %v", err))
+	// fmt.Printf("Mergiraf output:\n%s\n", string(output)) // Uncomment to see the raw output
 
 	if err == nil {
-		os.WriteFile(localFile, output, 0644)
-		fmt.Println("Mergiraf resolved structural conflicts safely.")
+		if writeErr := os.WriteFile(localFile, output, 0644); writeErr != nil {
+			logError(fmt.Sprintf("failed to write mergiraf output: %v", writeErr))
+			os.Exit(1)
+		}
+		logInfo("structural merge resolved successfully")
 		os.Exit(0)
 	}
 
-	fmt.Println("Mergiraf hit a logic overlap. Escalating to LLM...")
+	logInfo("structural merge required semantic resolution")
 
 	fileWithConflicts := string(output)
 
@@ -69,31 +73,72 @@ Output ONLY the valid, merged code inside <merged> tags. Do not explain.
 <merged>
 `, fileWithConflicts)
 
-	fmt.Println("\n--- Sending partially resolved file to LLM ---")
+	logInfo("requesting semantic resolution from language model")
+	stopSpinner := startSpinner("waiting for language model response")
 
 	resolvedCode, resolveErr := resolveWithLLM(prompt)
+	stopSpinner("language model response received")
 	if resolveErr != nil {
-		fmt.Println("LLM Resolution failed:", resolveErr)
+		logError(fmt.Sprintf("language model resolution failed: %v", resolveErr))
 		os.Exit(1)
 	}
 
-	fmt.Println("LLM Clean Output generated. Writing to file...")
+	logInfo("validating generated output")
+	logInfo("writing resolved merge result")
 
 	err = os.WriteFile(localFile, []byte(resolvedCode), 0644)
 	if err != nil {
-		fmt.Println("Error writing to file:", err)
+		logError(fmt.Sprintf("failed to write merged content: %v", err))
 		os.Exit(1)
 	}
 
-	fmt.Println("✅ Successfully resolved and saved to", localFile)
+	logInfo(fmt.Sprintf("merge result saved to %s", localFile))
 	os.Exit(0)
+}
+
+func logInfo(message string) {
+	fmt.Fprintf(os.Stderr, "async-merge: %s\n", message)
+}
+
+func logError(message string) {
+	fmt.Fprintf(os.Stderr, "async-merge: error: %s\n", message)
+}
+
+func startSpinner(message string) func(finalMessage string) {
+	done := make(chan struct{})
+	var once sync.Once
+	frames := []rune{'|', '/', '-', '\\'}
+
+	go func() {
+		ticker := time.NewTicker(120 * time.Millisecond)
+		defer ticker.Stop()
+		frameIndex := 0
+
+		fmt.Fprintf(os.Stderr, "async-merge: %s ", message)
+		for {
+			select {
+			case <-done:
+				fmt.Fprintln(os.Stderr)
+				return
+			case <-ticker.C:
+				fmt.Fprintf(os.Stderr, "\rasync-merge: %s %c", message, frames[frameIndex%len(frames)])
+				frameIndex++
+			}
+		}
+	}()
+
+	return func(finalMessage string) {
+		once.Do(func() {
+			close(done)
+			fmt.Fprintf(os.Stderr, "\rasync-merge: %s\n", finalMessage)
+		})
+	}
 }
 
 func resolveWithLLM(prompt string) (string, error) {
 	reqData := OllamaRequest{
 		Model:  "qwen2.5-coder",
-		// FIX 3: Match the system prompt to expect the XML tags
-		System: "You output only valid code inside <merged> tags without <merged> tags. No explanations. No inline comments.",
+		System: "You output only valid code inside <merged> tags. No explanations. No inline comments.",
 		Prompt: prompt,
 		Stream: false,
 		Options: OllamaOptions{
@@ -123,15 +168,11 @@ func resolveWithLLM(prompt string) (string, error) {
 		return "", err
 	}
 
-	cleanCode := cleanLLMOutput(ollamaResp.Response)
-
-	return cleanCode, nil
+	return cleanLLMOutput(ollamaResp.Response), nil
 }
 
-// FIX 4: Update the regex to extract code from <merged> tags!
 func cleanLLMOutput(raw string) string {
-	// First, try to extract from XML tags
-	reXML := regexp.MustCompile("(?s)<merged>\\s*(.*?)\\s*(</merged>|$)")
+	reXML := regexp.MustCompile(`(?s)<merged>\s*(.*?)\s*(</merged>|$)`)
 	xmlMatches := reXML.FindStringSubmatch(raw)
 	if len(xmlMatches) > 1 {
 		code := strings.ReplaceAll(xmlMatches[1], "```typescript", "")
@@ -140,7 +181,6 @@ func cleanLLMOutput(raw string) string {
 		return strings.TrimSpace(code)
 	}
 
-	// Fallback to markdown backticks if the LLM ignores the XML instruction
 	reMD := regexp.MustCompile("(?s)```[a-zA-Z]*\\s*(.*?)\\s*```")
 	mdMatches := reMD.FindStringSubmatch(raw)
 	if len(mdMatches) > 1 {
