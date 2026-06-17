@@ -6,6 +6,7 @@ import (
 	"os/exec"
 
 	"async-merge/internal/core/ai"
+	"async-merge/internal/core/cache"
 	"async-merge/internal/core/syntax"
 	"async-merge/internal/core/ui"
 )
@@ -46,8 +47,7 @@ func Run(args []string) error {
 
 	ui.LogInfo("structural merge required semantic resolution")
 
-	// Initial prompt
-	prompt := fmt.Sprintf(`You are a strict code merging engine. Resolve the Git conflict markers (<<<<<<<, =======, >>>>>>>) in this file.
+	initialPrompt := fmt.Sprintf(`You are a strict code merging engine. Resolve the Git conflict markers (<<<<<<<, =======, >>>>>>>) in this file.
 Keep the logic from BOTH branches.
 Output ONLY the valid, merged code inside <merged> tags. Do not explain.
 
@@ -58,37 +58,56 @@ Output ONLY the valid, merged code inside <merged> tags. Do not explain.
 <merged>
 `, string(output))
 
+	prompt := initialPrompt
 	var resolvedCode string
 	var resolveErr error
 	maxRetries := 3
 	success := false
+	wasCached := false
 
-	// ==========================================
-	// THE AGENTIC SYNTAX LOOP (SELF-HEALING)
-	// ==========================================
 	for attempt := 1; attempt <= maxRetries; attempt++ {
-		stepName := "requesting semantic resolution from language model"
-		if attempt > 1 {
-			stepName = fmt.Sprintf("syntax error detected. requesting self-healing fix (attempt %d/%d)", attempt, maxRetries)
+		if attempt == 1 {
+			if cachedCode, hit := cache.Get(initialPrompt); hit {
+				ui.LogInfo("cache hit! using deterministic previous resolution")
+				resolvedCode = cachedCode
+				wasCached = true
+
+				if syntax.IsValidSyntax(resolvedCode, localFile) {
+					success = true
+					break
+				}
+				wasCached = false
+				ui.LogInfo("cached resolution failed syntax check, falling back to LLM")
+			}
 		}
 
-		ui.LogInfo(stepName)
-		stopSpinner := ui.StartSpinner("waiting for language model response")
-		resolvedCode, resolveErr = ai.ResolveWithLLM(prompt)
-		stopSpinner("language model response received")
+		if !wasCached {
+			stepName := "requesting semantic resolution from language model"
+			if attempt > 1 {
+				stepName = fmt.Sprintf("syntax error detected. requesting self-healing fix (attempt %d/%d)", attempt, maxRetries)
+			}
 
-		if resolveErr != nil {
-			ui.LogInfo(fmt.Sprintf("AI API error: %v", resolveErr))
-			continue // If the API flakes, loop around and try the same prompt again
+			ui.LogInfo(stepName)
+			stopSpinner := ui.StartSpinner("waiting for language model response")
+			resolvedCode, resolveErr = ai.ResolveWithLLM(prompt)
+			stopSpinner("language model response received")
+
+			if resolveErr != nil {
+				ui.LogInfo(fmt.Sprintf("AI API error: %v", resolveErr))
+				continue
+			}
 		}
 
 		ui.LogInfo("validating generated output")
 		if syntax.IsValidSyntax(resolvedCode, localFile) {
 			success = true
-			break // Validation passed, break out of the loop
+			if !wasCached {
+				_ = cache.Set(initialPrompt, resolvedCode)
+			}
+			break
 		}
 
-		// Validation failed! Update the prompt to force the LLM to fix its own broken output
+		wasCached = false
 		prompt = fmt.Sprintf(`You previously generated merged code that contained SYNTAX ERRORS (e.g., missing brackets, hanging blocks, or invalid logic).
 Please carefully review the broken code below, fix the syntax errors, and return the ENTIRE corrected file.
 
@@ -102,14 +121,10 @@ Output ONLY the valid, corrected code inside <merged> tags. Do not explain.
 `, resolvedCode)
 	}
 
-	// If we exhausted all retries and it's still broken
 	if !success {
 		return fmt.Errorf("async-merge: error: generated output failed syntax validation after %d attempts", maxRetries)
 	}
 
-	// ==========================================
-	// FINAL WRITE
-	// ==========================================
 	ui.LogInfo("writing resolved merge result")
 	if err := os.WriteFile(localFile, []byte(resolvedCode), 0644); err != nil {
 		return fmt.Errorf("async-merge: error: failed to write merged content: %w", err)
@@ -120,12 +135,8 @@ Output ONLY the valid, corrected code inside <merged> tags. Do not explain.
 }
 
 func RunGitMerge(args []string) int {
-	// 1. Run mergiraf
-	// 2. Fall back to LLM if needed
-	// 3. Return exit code (0 or 1)
 	return 0
 }
 
 func RunCLI(args []string) {
-	// Parse flags, handle "install" command, change default models, etc.
 }
