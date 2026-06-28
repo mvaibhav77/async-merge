@@ -137,7 +137,8 @@ CRITICAL INSTRUCTIONS:
 2. Return ONLY the exact code that should be inserted in place of "/* --- CONFLICT BLOCK TO REPLACE --- */".
 3. NO GIT MARKERS: Do not output <<<<<<<, |||||||, =======, or >>>>>>>.
 4. AST AWARENESS: Look at the <file_context> below the conflict. If the class or method continues below, DO NOT output a closing bracket for it.
-5. NO MARKDOWN FORMATTING: Do not output %s.
+5. CONTEXT IS REFERENCE ONLY: Do not repeat lines from <file_context> in your output — only the replacement code for the conflict block.
+6. NO MARKDOWN FORMATTING: Do not output %s.
 
 `, chunk.Path, chunk.ContextBefore, chunk.ContextAfter, chunk.TargetCode, "```")
 
@@ -197,7 +198,11 @@ CRITICAL INSTRUCTIONS:
 	// STEP 4: PURE STITCHING & FINAL VALIDATION
 	// ==========================================
 	ui.LogInfo("stitching resolved blocks back into file")
-	finalContent := parser.ApplyResolutions(contentStr, chunks, resolvedStrings)
+	finalContent, applyErr := parser.ApplyResolutions(contentStr, chunks, resolvedStrings)
+	if applyErr != nil {
+		ui.LogInfo(fmt.Sprintf("apply resolution failed: %v", applyErr))
+		return fmt.Errorf("async-merge: error: %w", applyErr)
+	}
 
 	// print final content
 	ui.LogInfo(fmt.Sprintf("Final Merged Content:\n%s", finalContent))
