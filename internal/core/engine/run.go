@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"time"
 
 	"async-merge/internal/core/ai"
 	"async-merge/internal/core/cache"
@@ -13,6 +14,8 @@ import (
 )
 
 func Run(args []string) error {
+	startTime := time.Now()
+	
 	if len(args) < 3 {
 		return fmt.Errorf("async-merge: usage: async-merge <base> <local> <master>")
 	}
@@ -94,31 +97,49 @@ func Run(args []string) error {
 	// ==========================================
 	var resolvedStrings []string
 
+	// // print mergiraf output
+	// ui.LogInfo(fmt.Sprintf("Mergiraf Output:\n%s", contentStr))
+
+	// // testing chunks resolutions
+	// for i, chunk := range chunks {
+	// 	ui.LogInfo(fmt.Sprintf("resolving conflict %d/%d (Scope: %s)", i+1, len(chunks), chunk.Path))
+	// 	ui.LogInfo(fmt.Sprintf("Conflict Block:\n%s", chunk.TargetCode))
+	// }
+
+	// return nil;
+
 	for i, chunk := range chunks {
 		ui.LogInfo(fmt.Sprintf("resolving conflict %d/%d (Scope: %s)", i+1, len(chunks), chunk.Path))
 
-		initialPrompt := fmt.Sprintf(`You are an expert code merging engine resolving a Git conflict.
-Your goal is to cleanly SYNTHESIZE the conflicting lines, NOT just stack them on top of each other.
+		// print original conflict block
+		ui.LogInfo(fmt.Sprintf("Conflict Block:\n%s", chunk.TargetCode))	
 
-CURRENT LOCATION: %s
+		initialPrompt := fmt.Sprintf(`You are an expert code merging engine. Your ONLY job is to resolve the diff3 Git conflict markers.
 
-READ-ONLY CONTEXT BEFORE:
+AST SCOPE / SEMANTIC LOCATION:
 %s
 
-CONFLICT TO RESOLVE (Rewrite and return ONLY this exact section):
-%s
+Below is the exact surrounding code. The conflict block has been replaced by the comment "/* --- CONFLICT BLOCK TO REPLACE --- */".
 
-READ-ONLY CONTEXT AFTER:
+<file_context>
 %s
+/* --- CONFLICT BLOCK TO REPLACE --- */
+%s
+</file_context>
+
+Here is the RAW CONFLICT BLOCK:
+<conflict_block>
+%s
+</conflict_block>
 
 CRITICAL INSTRUCTIONS:
-1. Analyze the intent of BOTH branches. If they modify the same function call, variable, or statement, SYNTHESIZE them into a single, clean implementation. 
-2. DO NOT output duplicate lines (e.g., do not return three different logger calls if they represent the same event). Combine their parameters and logic.
-3. Output ONLY the resolved, merged code that replaces the conflict block. DO NOT output any of the Read-Only context lines.
-4. Output the raw, valid code inside <merged> tags. Do not explain.
+1. Synthesize the intended logic from the local and master branches, discarding the base.
+2. Return ONLY the exact code that should be inserted in place of "/* --- CONFLICT BLOCK TO REPLACE --- */".
+3. NO GIT MARKERS: Do not output <<<<<<<, |||||||, =======, or >>>>>>>.
+4. AST AWARENESS: Look at the <file_context> below the conflict. If the class or method continues below, DO NOT output a closing bracket for it.
+5. NO MARKDOWN FORMATTING: Do not output %s.
 
-<merged>
-`, chunk.Path, chunk.ContextBefore, chunk.TargetCode, chunk.ContextAfter)
+`, chunk.Path, chunk.ContextBefore, chunk.ContextAfter, chunk.TargetCode, "```")
 
 		prompt := initialPrompt
 		var resolvedCode string
@@ -194,6 +215,11 @@ CRITICAL INSTRUCTIONS:
 	}
 
 	ui.LogInfo(fmt.Sprintf("merge result saved to %s", localFile))
+	
+	// Print the time taken for the operation
+	duration := time.Since(startTime)
+	ui.LogInfo(fmt.Sprintf("merge operation completed in %v", duration))
+	
 	return nil
 }
 

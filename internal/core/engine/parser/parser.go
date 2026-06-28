@@ -5,64 +5,96 @@ import (
 	"strings"
 )
 
-// ConflictChunk represents the code to be sent to the LLM.
 type ConflictChunk struct {
-	StartLine     int    // The exact starting line of the slice
-	EndLine       int    // The exact ending line of the slice
-	Path          string // The semantic location (e.g., "method methodA")
-	TargetCode    string // The code containing the conflict markers
-	ContextBefore string // Up to 15 lines above
-	ContextAfter  string // Up to 15 lines below
+	StartLine     int
+	EndLine       int
+	Path          string
+	TargetCode    string
+	ContextBefore string
+	ContextAfter  string
 }
 
-const contextLines = 15
-
-// ExtractChunks scans the broken file and uses Clean AST blocks to find the perfect boundaries.
-// If blocks is nil/empty, it degrades gracefully to a textual "Dumb Chunker".
 func ExtractChunks(content string, blocks []CodeBlock) []ConflictChunk {
 	lines := strings.Split(content, "\n")
 	var chunks []ConflictChunk
 
+	lastConflictEnd := -1
+
 	for i := 0; i < len(lines); i++ {
 		if strings.HasPrefix(lines[i], "<<<<<<<") {
-			// 1. Find where this specific Git conflict ends
-			endIdx := i
-			for j := i + 1; j < len(lines); j++ {
+			chunkStart := i
+			chunkEnd := i
+
+			// 1. Find end of conflict
+			for j := chunkEnd + 1; j < len(lines); j++ {
 				if strings.HasPrefix(lines[j], ">>>>>>>") {
-					endIdx = j
+					chunkEnd = j
 					break
 				}
 			}
 
-			// 2. Fuzzy match the Scope (AST Brain). 
-			// Because Git markers shift line numbers down, we use a generous +/- 30 line buffer.
-			path := "Global/Unstructured Scope"
+			// 2. Relaxed Coalescing (6 lines max)
+			for {
+				nextConflict := -1
+				lookaheadLimit := chunkEnd + 6
+				if lookaheadLimit > len(lines) {
+					lookaheadLimit = len(lines)
+				}
+				for j := chunkEnd + 1; j < lookaheadLimit; j++ {
+					if strings.HasPrefix(lines[j], "<<<<<<<") {
+						nextConflict = j
+						break
+					}
+				}
+				if nextConflict != -1 {
+					chunkEnd = nextConflict
+					for j := chunkEnd + 1; j < len(lines); j++ {
+						if strings.HasPrefix(lines[j], ">>>>>>>") {
+							chunkEnd = j
+							break
+						}
+					}
+				} else {
+					break
+				}
+			}
+
+			// 3. Dangling Bracket Swallower (Essential for diff3)
+			for chunkEnd+1 < len(lines) {
+				trimmed := strings.TrimSpace(lines[chunkEnd+1])
+				if trimmed == "" || trimmed == "}" || trimmed == "};" {
+					chunkEnd++
+				} else {
+					break
+				}
+			}
+
+			// 4. AST Scope
+			path := "Global Scope"
 			for _, b := range blocks {
-				if i >= b.StartLine-30 && i <= b.EndLine+30 {
+				if chunkStart >= b.StartLine && chunkEnd <= b.EndLine {
 					path = fmt.Sprintf("%s %s", b.Type, b.Name)
 				}
 			}
 
-			// 3. STRICT TEXT EXTRACTION (The Dumb Chunker)
-			// We only ever replace the exact lines containing the Git markers.
-			chunkStart := i
-			chunkEnd := endIdx
+			// 5. MICRO-PADDING (Exactly 3 lines to show boundaries, no more)
+			dynamicPadding := 3 
 
-			// 4. Extract Context Before
-			cbStart := chunkStart - contextLines
-			if cbStart < 0 {
-				cbStart = 0
-			}
+			cbStart := chunkStart - dynamicPadding
+			if cbStart < 0 { cbStart = 0 }
+			if cbStart <= lastConflictEnd { cbStart = lastConflictEnd + 1 }
 			ctxBefore := strings.Join(lines[cbStart:chunkStart], "\n")
 
-			// 5. Extract Context After
-			caEnd := chunkEnd + contextLines
-			if caEnd >= len(lines) {
-				caEnd = len(lines) - 1
+			caEnd := chunkEnd + dynamicPadding
+			if caEnd >= len(lines) { caEnd = len(lines) - 1 }
+			for j := chunkEnd + 1; j <= caEnd; j++ {
+				if strings.HasPrefix(lines[j], "<<<<<<<") {
+					caEnd = j - 1
+					break
+				}
 			}
 			ctxAfter := strings.Join(lines[chunkEnd+1 : caEnd+1], "\n")
 
-			// 6. Extract the Writable Target (Just the markers and the conflict)
 			targetCode := strings.Join(lines[chunkStart:chunkEnd+1], "\n")
 
 			chunks = append(chunks, ConflictChunk{
@@ -74,38 +106,89 @@ func ExtractChunks(content string, blocks []CodeBlock) []ConflictChunk {
 				ContextAfter:  ctxAfter,
 			})
 
+			lastConflictEnd = chunkEnd
 			i = chunkEnd
 		}
 	}
-
 	return chunks
 }
 
-// ApplyResolutions splices the LLM's returned strings strictly over the extracted chunk boundaries.
 func ApplyResolutions(content string, chunks []ConflictChunk, resolvedStrings []string) string {
 	lines := strings.Split(content, "\n")
 
-	// ALWAYS iterate backwards!
-	// If we replace lines 10-20 with 5 lines of code, everything below shifts up.
-	// Working bottom-up ensures our StartLine/EndLine indices remain perfectly accurate.
+	// Process chunks in reverse order to maintain line number accuracy
 	for i := len(chunks) - 1; i >= 0; i-- {
 		chunk := chunks[i]
 		resolvedCode := resolvedStrings[i]
+		
+		// Split the resolved code into lines, preserving empty lines
+		resolvedLines := strings.Split(resolvedCode, "\n")
+		
+		// Handle edge case where resolved code might be empty
+		if len(resolvedLines) == 1 && resolvedLines[0] == "" {
+			resolvedLines = []string{}
+		}
 
-		resolvedLines := strings.Split(strings.TrimSpace(resolvedCode), "\n")
-
+		// Get the parts before and after the conflict
 		before := lines[:chunk.StartLine]
 		var after []string
 		if chunk.EndLine+1 < len(lines) {
 			after = lines[chunk.EndLine+1:]
 		}
 
+		// PRECISE OVERLAP TRIMMER 
+		// Remove duplicate lines at the beginning that match the end of 'before'
+		for len(resolvedLines) > 0 && len(before) > 0 {
+			firstLLM := strings.TrimSpace(resolvedLines[0])
+			lastBefore := strings.TrimSpace(before[len(before)-1])
+			if firstLLM == "" { 
+				resolvedLines = resolvedLines[1:]
+				continue 
+			}
+			if lastBefore == "" { 
+				break 
+			}
+			if firstLLM == lastBefore { 
+				resolvedLines = resolvedLines[1:] 
+			} else { 
+				break 
+			}
+		}
+
+		// Remove duplicate lines at the end that match the beginning of 'after'
+		for len(resolvedLines) > 0 && len(after) > 0 {
+			lastLLM := strings.TrimSpace(resolvedLines[len(resolvedLines)-1])
+			firstAfter := strings.TrimSpace(after[0])
+			if lastLLM == "" { 
+				resolvedLines = resolvedLines[:len(resolvedLines)-1]
+				continue 
+			}
+			if firstAfter == "" { 
+				break 
+			}
+			if lastLLM == firstAfter { 
+				resolvedLines = resolvedLines[:len(resolvedLines)-1] 
+			} else { 
+				break 
+			}
+		}
+
+		// Combine all parts: before + resolved lines + after
 		var newLines []string
 		newLines = append(newLines, before...)
 		newLines = append(newLines, resolvedLines...)
 		newLines = append(newLines, after...)
 		lines = newLines
 	}
-
-	return strings.Join(lines, "\n")
+	
+	// Join lines back together, handling the case where the original content
+	// might or might not end with a newline
+	result := strings.Join(lines, "\n")
+	
+	// If the original content ended with a newline, preserve it
+	if len(content) > 0 && content[len(content)-1] == '\n' {
+		result += "\n"
+	}
+	
+	return result
 }

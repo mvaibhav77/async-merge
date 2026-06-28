@@ -2,3 +2,4 @@ testFiles/**
 .env
 main
 dist
+log.txt
