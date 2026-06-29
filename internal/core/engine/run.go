@@ -116,33 +116,7 @@ func Run(args []string) error {
 		ui.Userf("  resolving  %d/%d  %s", i+1, len(chunks), chunk.Path)
 		ui.Filef("conflict %d/%d scope=%s\n%s", i+1, len(chunks), chunk.Path, chunk.TargetCode)
 
-		prompt := fmt.Sprintf(`You are an expert code merging engine. Your ONLY job is to resolve the diff3 Git conflict markers.
-
-AST SCOPE / SEMANTIC LOCATION:
-%s
-
-Below is the exact surrounding code. The conflict block has been replaced by the comment "/* --- CONFLICT BLOCK TO REPLACE --- */".
-
-<file_context>
-%s
-/* --- CONFLICT BLOCK TO REPLACE --- */
-%s
-</file_context>
-
-Here is the RAW CONFLICT BLOCK:
-<conflict_block>
-%s
-</conflict_block>
-
-CRITICAL INSTRUCTIONS:
-1. Synthesize the intended logic from the local and master branches, discarding the base.
-2. Return ONLY the exact code that should be inserted in place of "/* --- CONFLICT BLOCK TO REPLACE --- */".
-3. NO GIT MARKERS: Do not output <<<<<<<, |||||||, =======, or >>>>>>>.
-4. AST AWARENESS: Look at the <file_context> below the conflict. If the class or method continues below, DO NOT output a closing bracket for it.
-5. CONTEXT IS REFERENCE ONLY: Do not repeat lines from <file_context> in your output — only the replacement code for the conflict block.
-6. NO MARKDOWN FORMATTING: Do not output %s.
-
-`, chunk.Path, chunk.ContextBefore, chunk.ContextAfter, chunk.TargetCode, "```")
+		prompt := ai.BuildChunkPrompt(chunk.Path, chunk.ContextBefore, chunk.ContextAfter, chunk.TargetCode)
 
 		stopSpinner := ui.StartSpinner("waiting for language model")
 		resolvedCode, resolveErr := ai.ResolveWithLLM(prompt)

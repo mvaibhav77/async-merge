@@ -22,13 +22,6 @@ const (
 	maxTransportRetries = 3
 )
 
-const systemPrompt = `You are an expert strict code merging engine. Resolve the Git conflict markers in the provided file.
-CRITICAL INSTRUCTIONS:
-1. You MUST keep the logic, interfaces, and variables from BOTH branches.
-2. If two branches modify the same switch statement, combine all cases.
-3. If two branches modify the same function, interleave their logic. DO NOT delete one feature in favor of another.
-Output ONLY the valid, merged code inside <merged> tags. No explanations. No markdown formatting outside the tags.`
-
 var llmClient = &http.Client{Timeout: llmRequestTimeout}
 
 type statusError struct {
@@ -157,7 +150,7 @@ func resolveWithOllamaOnce(prompt string) (string, error) {
 
 	reqData := OllamaRequest{
 		Model:  model,
-		System: systemPrompt,
+		System: SystemPrompt(),
 		Prompt: prompt,
 		Stream: false,
 		Options: OllamaOptions{
@@ -216,7 +209,7 @@ func resolveWithGroqOnce(prompt string) (string, error) {
 	reqData := GroqRequest{
 		Model: model,
 		Messages: []groqMessage{
-			{Role: "system", Content: systemPrompt},
+			{Role: "system", Content: SystemPrompt()},
 			{Role: "user", Content: prompt},
 		},
 		Temperature: 0.0,
