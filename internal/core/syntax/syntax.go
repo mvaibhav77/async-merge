@@ -110,6 +110,17 @@ func getSitterLanguage(filename string) *sitter.Language {
 	}
 }
 
+func GetSitterParser(filename string) *sitter.Parser {
+	lang := getSitterLanguage(filename)
+	if lang == nil {
+		return nil
+	}
+
+	parser := sitter.NewParser()
+	parser.SetLanguage(lang)
+	return parser
+}
+
 func IsValidSyntax(code string, filename string) bool {
 	lang := getSitterLanguage(filename)
 	if lang == nil {

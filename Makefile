@@ -2,7 +2,11 @@ APP_NAME=async-merge
 DRIVER_NAME=git-async-driver
 LDFLAGS="-s -w"
 
-.PHONY: all build build-opt test clean tidy
+BASE_FILE ?= testFiles/base.ts
+LOCAL_FILE ?= testFiles/local.ts
+MASTER_FILE ?= testFiles/master.ts
+
+.PHONY: all build build-opt test run run-dev clean tidy reset-local
 
 all: tidy build test
 
@@ -19,6 +23,18 @@ build-opt:
 test:
 	@echo "🧪 Running test suite..."
 	go test ./internal/... -v
+
+run: build
+	@echo "🚀 Running async-merge on test files..."
+	./$(APP_NAME) $(BASE_FILE) $(LOCAL_FILE) $(MASTER_FILE)
+
+reset-local:
+	@echo "♻️  Restoring pristine testFiles/local.ts from old-local.ts..."
+	cp testFiles/old-local.ts testFiles/local.ts
+
+run-dev: reset-local
+	@echo "🚀 Live running async-merge..."
+	go run ./cmd/async-merge $(BASE_FILE) $(LOCAL_FILE) $(MASTER_FILE)
 
 clean:
 	@echo "🧹 Cleaning up binaries..."
