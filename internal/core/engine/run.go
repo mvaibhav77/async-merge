@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"async-merge/internal/core/ai"
-	"async-merge/internal/core/cache"
 	"async-merge/internal/core/engine/parser"
 	"async-merge/internal/core/syntax"
 	"async-merge/internal/core/ui"
@@ -112,7 +111,7 @@ func Run(args []string) error {
 		// print original conflict block
 		ui.LogInfo(fmt.Sprintf("Conflict Block:\n%s", chunk.TargetCode))	
 
-		initialPrompt := fmt.Sprintf(`You are an expert code merging engine. Your ONLY job is to resolve the diff3 Git conflict markers.
+		prompt := fmt.Sprintf(`You are an expert code merging engine. Your ONLY job is to resolve the diff3 Git conflict markers.
 
 AST SCOPE / SEMANTIC LOCATION:
 %s
@@ -140,50 +139,29 @@ CRITICAL INSTRUCTIONS:
 
 `, chunk.Path, chunk.ContextBefore, chunk.ContextAfter, chunk.TargetCode, "```")
 
-		prompt := initialPrompt
 		var resolvedCode string
 		var resolveErr error
 		maxRetries := 3
 		success := false
-		wasCached := false
 
-		if true {
-			for attempt := 1; attempt <= maxRetries; attempt++ {
-				if attempt == 1 {
-					if cachedCode, hit := cache.Get(initialPrompt); hit {
-						ui.LogInfo("cache hit! using deterministic previous resolution")
-						resolvedCode = cachedCode
-						wasCached = true
-						success = true // Assume cache is valid code
-						break
-					}
-				}
-
-				if !wasCached {
-					stepName := "requesting semantic resolution from language model"
-					if attempt > 1 {
-						stepName = fmt.Sprintf("syntax error detected. requesting self-healing fix (attempt %d/%d)", attempt, maxRetries)
-					}
-
-					ui.LogInfo(stepName)
-					stopSpinner := ui.StartSpinner("waiting for language model response")
-					resolvedCode, resolveErr = ai.ResolveWithLLM(prompt)
-					stopSpinner("language model response received")
-
-					if resolveErr != nil {
-						ui.LogInfo(fmt.Sprintf("AI API error: %v", resolveErr))
-						continue
-					}
-				}
-
-				// Since we chunked it, we can't easily validate isolated syntax until we stitch it.
-				// We will rely on the final file validation for safety.
-				success = true
-				if !wasCached {
-					_ = cache.Set(initialPrompt, resolvedCode)
-				}
-				break
+		for attempt := 1; attempt <= maxRetries; attempt++ {
+			stepName := "requesting semantic resolution from language model"
+			if attempt > 1 {
+				stepName = fmt.Sprintf("syntax error detected. requesting self-healing fix (attempt %d/%d)", attempt, maxRetries)
 			}
+
+			ui.LogInfo(stepName)
+			stopSpinner := ui.StartSpinner("waiting for language model response")
+			resolvedCode, resolveErr = ai.ResolveWithLLM(prompt)
+			stopSpinner("language model response received")
+
+			if resolveErr != nil {
+				ui.LogInfo(fmt.Sprintf("AI API error: %v", resolveErr))
+				continue
+			}
+
+			success = true
+			break
 		}
 
 		if !success {
