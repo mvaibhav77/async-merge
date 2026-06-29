@@ -30,6 +30,7 @@ func Run(args []string) error {
 	}
 
 	// CRITICAL: Read pristine files BEFORE Mergiraf potentially corrupts them with conflict markers
+	baseBytes, _ := os.ReadFile(baseFile)
 	localBytes, _ := os.ReadFile(localFile)
 	masterBytes, _ := os.ReadFile(masterFile)
 
@@ -59,12 +60,14 @@ func Run(args []string) error {
 	// STEP 1: THE BRAIN (AST MAPPING)
 	// ==========================================
 	var allBlocks []parser.CodeBlock
+	var baseBlocks, localBlocks, masterBlocks []parser.CodeBlock
 	tsParser := syntax.GetSitterParser(localFile)
 	
 	if tsParser != nil {
 		ui.LogInfo("language supported: mapping clean AST bounding boxes")
-		localBlocks, _ := parser.MapCleanFile(tsParser, localBytes)
-		masterBlocks, _ := parser.MapCleanFile(tsParser, masterBytes)
+		baseBlocks, _ = parser.MapCleanFile(tsParser, baseBytes)
+		localBlocks, _ = parser.MapCleanFile(tsParser, localBytes)
+		masterBlocks, _ = parser.MapCleanFile(tsParser, masterBytes)
 		allBlocks = append(allBlocks, localBlocks...)
 		allBlocks = append(allBlocks, masterBlocks...)
 	} else {
@@ -212,6 +215,22 @@ CRITICAL INSTRUCTIONS:
 		// If stitching fails, we trigger a massive failure alert.
 		ui.LogInfo("--- FINAL SYNTAX VALIDATION FAILED ---")
 		return fmt.Errorf("async-merge: error: generated output failed final syntax validation")
+	}
+
+	if tsParser != nil {
+		expectedMembers := parser.UnionMemberKeys(baseBlocks, localBlocks, masterBlocks)
+		missing, memberErr := parser.MissingMembers([]byte(finalContent), localFile, expectedMembers)
+		if memberErr != nil {
+			return fmt.Errorf("async-merge: error: member validation failed: %w", memberErr)
+		}
+		if len(missing) > 0 {
+			ui.LogInfo(fmt.Sprintf("--- MEMBER VALIDATION FAILED: dropped %d member(s) ---", len(missing)))
+			for _, m := range missing {
+				ui.LogInfo(fmt.Sprintf("missing member: %s", m))
+			}
+			return fmt.Errorf("async-merge: error: merge dropped structural members: %s", parser.FormatMissingMembers(missing))
+		}
+		ui.LogInfo("structural member validation passed")
 	}
 
 	ui.LogInfo("writing resolved merge result")

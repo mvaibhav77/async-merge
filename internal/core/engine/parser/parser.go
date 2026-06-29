@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	defaultCoalesceLines      = 6
+	defaultCoalesceLines      = 0
 	defaultMaxContextLines    = 8
 	defaultMaxExpansionFactor = 3
 )
@@ -164,6 +164,23 @@ func shouldCoalesce(scopeA, scopeB string, gapLines, maxGap int) bool {
 	return gapLines <= maxGap
 }
 
+func hasNonConflictContentBetween(lines []string, endLine, startLine int) bool {
+	for i := endLine + 1; i < startLine; i++ {
+		if isConflictMarkerLine(lines[i]) {
+			continue
+		}
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" {
+			continue
+		}
+		if isStructuralCloserLine(lines[i]) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 func isConflictMarkerLine(line string) bool {
 	return strings.HasPrefix(line, "<<<<<<<") ||
 		strings.HasPrefix(line, "=======") ||
@@ -260,6 +277,9 @@ func coalesceConflicts(lines []string, candidates []ConflictChunk, maxGap int) [
 		for j < len(candidates) {
 			gap := candidates[j].MarkerStart - current.MarkerEnd - 1
 			if !shouldCoalesce(current.Path, candidates[j].Path, gap, maxGap) {
+				break
+			}
+			if hasNonConflictContentBetween(lines, current.MarkerEnd, candidates[j].MarkerStart) {
 				break
 			}
 			current.MarkerEnd = candidates[j].MarkerEnd

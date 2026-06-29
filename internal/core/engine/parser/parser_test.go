@@ -2,6 +2,7 @@ package parser
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -62,15 +63,73 @@ func TestExtractChunks_CoalesceSameScope(t *testing.T) {
 }`
 
 	chunks := ExtractChunks(content, processOrderBlocks)
-	if len(chunks) != 1 {
-		t.Fatalf("expected 1 coalesced chunk, got %d", len(chunks))
-	}
-
-	if !strings.Contains(chunks[0].TargetCode, "const mid = true;") {
-		t.Error("coalesced target should include lines between conflicts")
+	if len(chunks) != 2 {
+		t.Fatalf("expected 2 separate chunks (clean code between), got %d", len(chunks))
 	}
 	if chunks[0].Path != "method_definition processOrder" {
-		t.Errorf("scope = %q, want method_definition processOrder", chunks[0].Path)
+		t.Errorf("chunk 0 scope = %q", chunks[0].Path)
+	}
+}
+
+func TestExtractChunks_CoalesceAdjacentBlankLines(t *testing.T) {
+	os.Setenv("ASYNC_MERGE_COALESCE_LINES", "1")
+	t.Cleanup(func() { os.Unsetenv("ASYNC_MERGE_COALESCE_LINES") })
+
+	content := `class OrderService {
+  processOrder() {
+<<<<<<< HEAD
+    const a = 1;
+=======
+    const b = 2;
+>>>>>>> master
+
+<<<<<<< HEAD
+    return a;
+=======
+    return b;
+>>>>>>> master
+  }
+}`
+
+	chunks := ExtractChunks(content, processOrderBlocks)
+	if len(chunks) != 1 {
+		t.Fatalf("expected 1 coalesced chunk for adjacent conflicts, got %d", len(chunks))
+	}
+	if !strings.Contains(chunks[0].TargetCode, "<<<<<<<") {
+		t.Error("coalesced target should contain both conflict blocks")
+	}
+}
+
+func TestExtractChunks_NoCoalesceAcrossCleanMethod(t *testing.T) {
+	blocks := []CodeBlock{
+		{Type: "class_declaration", Name: "BillingService", StartLine: 0, EndLine: 100},
+		{Type: "method_definition", Name: "pauseSubscription", StartLine: 10, EndLine: 20},
+		{Type: "method_definition", Name: "syncCustomerProfile", StartLine: 22, EndLine: 24},
+		{Type: "method_definition", Name: "resumeSubscription", StartLine: 26, EndLine: 35},
+	}
+	content := `class BillingService {
+<<<<<<< HEAD
+  public pauseSubscription(): void {
+=======
+  public pauseSubscription(id: string): void {
+>>>>>>> master
+  }
+
+  public syncCustomerProfile(userId: string): void {
+    console.log("Syncing profile...", userId);
+  }
+
+<<<<<<< HEAD
+  public resumeSubscription(): void {
+=======
+  public resumeSubscription(id: string): void {
+>>>>>>> master
+  }
+}`
+
+	chunks := ExtractChunks(content, blocks)
+	if len(chunks) != 2 {
+		t.Fatalf("expected 2 chunks (no coalesce across syncCustomerProfile), got %d", len(chunks))
 	}
 }
 
@@ -398,16 +457,16 @@ func TestTrimOrphanTailClosers_UnderClosedTakesOutermost(t *testing.T) {
 }
 
 func TestShouldCoalesce(t *testing.T) {
-	if !shouldCoalesce("method_definition foo", "method_definition foo", 3, 6) {
-		t.Error("expected coalesce for same scope within gap")
-	}
-	if shouldCoalesce("method_definition foo", "method_definition bar", 1, 6) {
+	if shouldCoalesce("method_definition foo", "method_definition bar", 0, 0) {
 		t.Error("expected no coalesce for different scope")
 	}
-	if shouldCoalesce("Global Scope", "Global Scope", 0, 6) {
+	if shouldCoalesce("Global Scope", "Global Scope", 0, 0) {
 		t.Error("expected no coalesce for global scope")
 	}
-	if shouldCoalesce("method_definition foo", "method_definition foo", 10, 6) {
+	if !shouldCoalesce("method_definition foo", "method_definition foo", 0, 0) {
+		t.Error("expected coalesce for touching conflicts when max gap is 0")
+	}
+	if shouldCoalesce("method_definition foo", "method_definition foo", 1, 0) {
 		t.Error("expected no coalesce when gap exceeds max")
 	}
 }
