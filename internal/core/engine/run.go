@@ -144,34 +144,14 @@ CRITICAL INSTRUCTIONS:
 
 `, chunk.Path, chunk.ContextBefore, chunk.ContextAfter, chunk.TargetCode, "```")
 
-		var resolvedCode string
-		var resolveErr error
-		maxRetries := 3
-		success := false
+		stopSpinner := ui.StartSpinner("waiting for language model")
+		resolvedCode, resolveErr := ai.ResolveWithLLM(prompt)
+		stopSpinner("language model responded")
 
-		for attempt := 1; attempt <= maxRetries; attempt++ {
-			stepName := "waiting for language model"
-			if attempt > 1 {
-				stepName = fmt.Sprintf("retrying language model (%d/%d)", attempt, maxRetries)
-				ui.Filef("LLM retry attempt %d/%d for conflict %d", attempt, maxRetries, i+1)
-			}
-
-			stopSpinner := ui.StartSpinner(stepName)
-			resolvedCode, resolveErr = ai.ResolveWithLLM(prompt)
-			stopSpinner("language model responded")
-
-			if resolveErr != nil {
-				ui.Filef("AI API error on conflict %d: %v", i+1, resolveErr)
-				continue
-			}
-
-			success = true
-			break
-		}
-
-		if !success {
+		if resolveErr != nil {
 			ui.Both(fmt.Sprintf("failed to resolve conflict %d/%d (%s)", i+1, len(chunks), chunk.Path))
-			return fmt.Errorf("async-merge: error: failed to resolve conflict %d", i+1)
+			ui.Filef("AI API error on conflict %d: %v", i+1, resolveErr)
+			return fmt.Errorf("async-merge: error: failed to resolve conflict %d: %w", i+1, resolveErr)
 		}
 		resolvedStrings = append(resolvedStrings, resolvedCode)
 	}
