@@ -56,14 +56,14 @@ type GroqResponse struct {
 
 func ResolveWithLLM(prompt string) (string, error) {
 	if os.Getenv("GROQ_API_KEY") != "" {
-		ui.LogInfo("attempting groq API resolution")
+		ui.File("attempting groq API resolution")
 		resolvedCode, err := ResolveWithGroq(prompt)
 		if err == nil {
-			ui.LogInfo("✅ groq API call succeeded")
+			ui.File("groq API call succeeded")
 			return resolvedCode, nil
 		}
 
-		ui.LogInfo(fmt.Sprintf("❌ groq API call failed (%v); falling back to ollama", err))
+		ui.Filef("groq API call failed (%v); falling back to ollama", err)
 	}
 
 	return ResolveWithOllama(prompt)
@@ -80,7 +80,7 @@ func ResolveWithOllama(prompt string) (string, error) {
 		endpoint = "http://localhost:11434/api/generate"
 	}
 
-	ui.LogInfo(fmt.Sprintf("attempting ollama API resolution (model=%s, endpoint=%s)", model, endpoint))
+	ui.Filef("attempting ollama API resolution (model=%s, endpoint=%s)", model, endpoint)
 
 	reqData := OllamaRequest{
 		Model:  model,
@@ -113,7 +113,7 @@ func ResolveWithOllama(prompt string) (string, error) {
 		return "", err
 	}
 
-	ui.LogInfo("ollama API call succeeded")
+	ui.File("ollama API call succeeded")
 	return cleanLLMOutput(ollamaResp.Response), nil
 }
 
@@ -122,8 +122,6 @@ func ResolveWithGroq(prompt string) (string, error) {
 	if apiKey == "" {
 		return "", fmt.Errorf("GROQ_API_KEY is not set")
 	}
-
-	fmt.Printf("DEBUG: API Key Length is %d\n", len(apiKey))
 
 	model := os.Getenv("GROQ_MODEL")
 	if model == "" {
@@ -135,7 +133,7 @@ func ResolveWithGroq(prompt string) (string, error) {
 		endpoint = "https://api.groq.com/openai/v1/chat/completions"
 	}
 
-	ui.LogInfo(fmt.Sprintf("groq: model=%s, endpoint=%s", model, endpoint))
+	ui.Filef("groq: model=%s, endpoint=%s", model, endpoint)
 
 	reqData := GroqRequest{
 		Model: model,
@@ -189,21 +187,21 @@ func ResolveWithGroq(prompt string) (string, error) {
 		return "", fmt.Errorf("groq API returned no choices")
 	}
 
-	ui.LogInfo("groq API call succeeded")
+	ui.File("groq API call succeeded")
 	return cleanLLMOutput(groqResp.Choices[0].Message.Content), nil
 }
 
 func cleanLLMOutput(raw string) string {
-  reXML := regexp.MustCompile(`(?s)<merged>\s*(.*?)\s*(</merged>|$)`)
-  xmlMatches := reXML.FindStringSubmatch(raw)
+	reXML := regexp.MustCompile(`(?s)<merged>\s*(.*?)\s*(</merged>|$)`)
+	xmlMatches := reXML.FindStringSubmatch(raw)
 
-  code := raw
-  if len(xmlMatches) > 1 {
-    code = xmlMatches[1]
-  }
+	code := raw
+	if len(xmlMatches) > 1 {
+		code = xmlMatches[1]
+	}
 
-  trimmed := strings.TrimSpace(code)
-  ui.LogInfo(fmt.Sprintf("cleaning LLM output: %s", trimmed))
+	trimmed := strings.TrimSpace(code)
+	ui.Filef("cleaned LLM output:\n%s", trimmed)
 	reFences := regexp.MustCompile("(?s)```[^\\n]*\\s*(.*?)\\s*```")
   fenceMatches := reFences.FindStringSubmatch(trimmed)
   if len(fenceMatches) > 1 {

@@ -28,6 +28,9 @@ run: build
 	@echo "🚀 Running async-merge on test files..."
 	./$(APP_NAME) $(BASE_FILE) $(LOCAL_FILE) $(MASTER_FILE)
 
+reset-debounce:
+	rm -rf $(HOME)/.cache/async-merge/debounce/
+
 reset-local:
 	@echo "♻️  Restoring pristine testFiles/local.ts from old-local.ts..."
 	cp testFiles/old-local.ts testFiles/local.ts

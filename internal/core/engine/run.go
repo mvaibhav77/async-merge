@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"async-merge/internal/core/ai"
@@ -16,7 +17,7 @@ import (
 
 func Run(args []string) error {
 	startTime := time.Now()
-	
+
 	if len(args) < 3 {
 		return fmt.Errorf("async-merge: usage: async-merge <base> <local> <master>")
 	}
@@ -26,21 +27,28 @@ func Run(args []string) error {
 	masterFile := args[2]
 
 	if !syntax.IsSupportedLanguage(localFile) {
-		ui.LogInfo("skipping AI merge for unsupported file type; deferring to standard Git")
+		ui.User("unsupported file type → deferring to standard Git")
 		return fmt.Errorf("async-merge: unsupported file type; fallback to standard Git merge")
 	}
 
-	// CRITICAL: Read pristine files BEFORE Mergiraf potentially corrupts them with conflict markers
+	if err := ui.Init(localFile); err != nil {
+		return fmt.Errorf("async-merge: error: init logging: %w", err)
+	}
+	defer ui.Close()
+
+	ui.User(filepath.Base(localFile))
+	ui.Filef("merge inputs: base=%s local=%s master=%s", baseFile, localFile, masterFile)
+
 	baseBytes, _ := os.ReadFile(baseFile)
 	localBytes, _ := os.ReadFile(localFile)
 	masterBytes, _ := os.ReadFile(masterFile)
 
-	ui.LogInfo(fmt.Sprintf("processing merge for %s, %s, and %s", baseFile, localFile, masterFile))
-	ui.LogInfo("running mergiraf for structural resolution")
+	ui.User("  running structural merge...")
+	ui.File("running mergiraf for structural resolution")
 
 	cmd := exec.Command("mergiraf", "merge", baseFile, localFile, masterFile)
 	output, err := cmd.CombinedOutput()
-	ui.LogInfo(fmt.Sprintf("mergiraf completed with status: %v", err))
+	ui.Filef("mergiraf completed with status: %v", err)
 
 	if err == nil {
 		if writeErr := os.WriteFile(localFile, output, 0644); writeErr != nil {
@@ -48,79 +56,50 @@ func Run(args []string) error {
 		}
 
 		if !syntax.IsValidSyntax(string(output), localFile) {
+			ui.Both("structural merge output failed syntax validation")
 			return fmt.Errorf("async-merge: error: mergiraf output failed syntax validation")
 		}
 
-		ui.LogInfo("structural merge resolved successfully")
+		ui.Userf("  done in %s", time.Since(startTime).Round(time.Second))
 		return nil
 	}
 
-	ui.LogInfo("structural merge required semantic resolution")
+	tsParser := syntax.GetSitterParser(localFile)
+	ui.File("mapping clean AST bounding boxes")
 
-	// ==========================================
-	// STEP 1: THE BRAIN (AST MAPPING)
-	// ==========================================
 	var allBlocks []parser.CodeBlock
 	var baseBlocks, localBlocks, masterBlocks []parser.CodeBlock
-	tsParser := syntax.GetSitterParser(localFile)
-	ui.LogInfo("language supported: mapping clean AST bounding boxes")
 	baseBlocks, _ = parser.MapCleanFile(tsParser, baseBytes)
 	localBlocks, _ = parser.MapCleanFile(tsParser, localBytes)
 	masterBlocks, _ = parser.MapCleanFile(tsParser, masterBytes)
 	allBlocks = append(allBlocks, localBlocks...)
 	allBlocks = append(allBlocks, masterBlocks...)
 
-	// ==========================================
-	// STEP 2: THE MUSCLE (SURGICAL EXTRACTION)
-	// ==========================================
 	contentStr := string(output)
 	chunks := parser.ExtractChunks(contentStr, allBlocks)
 
 	if len(chunks) == 0 {
+		ui.Both("mergiraf failed but no conflict markers found")
 		return fmt.Errorf("async-merge: error: mergiraf failed but no standard Git conflict markers were found")
 	}
 
-	ui.LogInfo(fmt.Sprintf("extracted %d conflict chunk(s) for AI resolution", len(chunks)))
+	ui.Userf("  structural merge failed → %d conflict(s) found", len(chunks))
+	ui.Filef("extracted %d conflict chunk(s)", len(chunks))
 
 	mergeKey := debounce.Key(contentStr)
 	if err := debounce.CheckAndIncrement(mergeKey); err != nil {
 		if errors.Is(err, debounce.ErrTooManyAttempts) {
-			ui.LogInfo(fmt.Sprintf("attempt cap reached for this conflict (max %d in %v)", debounce.MaxAttempts, debounce.AttemptWindow))
+			ui.Both(fmt.Sprintf("attempt cap reached (max %d in %s)", debounce.MaxAttempts, debounce.AttemptWindow))
 			return fmt.Errorf("async-merge: too many attempts for this conflict; wait or change inputs")
 		}
 		return fmt.Errorf("async-merge: error: %w", err)
 	}
 
-	// print contentStr
-	// ui.LogInfo(fmt.Sprintf("Merged Content:\n%s", contentStr))
-
-	// print chunks
-	// for i, chunk := range chunks {
-	// 	ui.LogInfo(fmt.Sprintf("Conflict %d:\n%s", i+1, chunk.TargetCode))
-	// }
-
-
-	// ==========================================
-	// STEP 3: THE SURGICAL STRIKE (PER CHUNK)
-	// ==========================================
 	var resolvedStrings []string
 
-	// // print mergiraf output
-	// ui.LogInfo(fmt.Sprintf("Mergiraf Output:\n%s", contentStr))
-
-	// // testing chunks resolutions
-	// for i, chunk := range chunks {
-	// 	ui.LogInfo(fmt.Sprintf("resolving conflict %d/%d (Scope: %s)", i+1, len(chunks), chunk.Path))
-	// 	ui.LogInfo(fmt.Sprintf("Conflict Block:\n%s", chunk.TargetCode))
-	// }
-
-	// return nil;
-
 	for i, chunk := range chunks {
-		ui.LogInfo(fmt.Sprintf("resolving conflict %d/%d (Scope: %s)", i+1, len(chunks), chunk.Path))
-
-		// print original conflict block
-		ui.LogInfo(fmt.Sprintf("Conflict Block:\n%s", chunk.TargetCode))	
+		ui.Userf("  resolving  %d/%d  %s", i+1, len(chunks), chunk.Path)
+		ui.Filef("conflict %d/%d scope=%s\n%s", i+1, len(chunks), chunk.Path, chunk.TargetCode)
 
 		prompt := fmt.Sprintf(`You are an expert code merging engine. Your ONLY job is to resolve the diff3 Git conflict markers.
 
@@ -156,18 +135,18 @@ CRITICAL INSTRUCTIONS:
 		success := false
 
 		for attempt := 1; attempt <= maxRetries; attempt++ {
-			stepName := "requesting semantic resolution from language model"
+			stepName := "waiting for language model"
 			if attempt > 1 {
-				stepName = fmt.Sprintf("syntax error detected. requesting self-healing fix (attempt %d/%d)", attempt, maxRetries)
+				stepName = fmt.Sprintf("retrying language model (%d/%d)", attempt, maxRetries)
+				ui.Filef("LLM retry attempt %d/%d for conflict %d", attempt, maxRetries, i+1)
 			}
 
-			ui.LogInfo(stepName)
-			stopSpinner := ui.StartSpinner("waiting for language model response")
+			stopSpinner := ui.StartSpinner(stepName)
 			resolvedCode, resolveErr = ai.ResolveWithLLM(prompt)
-			stopSpinner("language model response received")
+			stopSpinner("language model responded")
 
 			if resolveErr != nil {
-				ui.LogInfo(fmt.Sprintf("AI API error: %v", resolveErr))
+				ui.Filef("AI API error on conflict %d: %v", i+1, resolveErr)
 				continue
 			}
 
@@ -176,56 +155,49 @@ CRITICAL INSTRUCTIONS:
 		}
 
 		if !success {
+			ui.Both(fmt.Sprintf("failed to resolve conflict %d/%d (%s)", i+1, len(chunks), chunk.Path))
 			return fmt.Errorf("async-merge: error: failed to resolve conflict %d", i+1)
 		}
 		resolvedStrings = append(resolvedStrings, resolvedCode)
 	}
 
-	// ==========================================
-	// STEP 4: PURE STITCHING & FINAL VALIDATION
-	// ==========================================
-	ui.LogInfo("stitching resolved blocks back into file")
+	ui.User("  stitching and validating...")
+	ui.File("stitching resolved blocks back into file")
+
 	finalContent, applyErr := parser.ApplyResolutions(contentStr, chunks, resolvedStrings)
 	if applyErr != nil {
-		ui.LogInfo(fmt.Sprintf("apply resolution failed: %v", applyErr))
+		ui.Both(fmt.Sprintf("apply resolution failed: %v", applyErr))
 		return fmt.Errorf("async-merge: error: %w", applyErr)
 	}
 
-	// print final content
-	ui.LogInfo(fmt.Sprintf("Final Merged Content:\n%s", finalContent))
+	ui.Filef("final merged content:\n%s", finalContent)
 
-	ui.LogInfo("validating final generated output")
 	if !syntax.IsValidSyntax(finalContent, localFile) {
-		// If stitching fails, we trigger a massive failure alert.
-		ui.LogInfo("--- FINAL SYNTAX VALIDATION FAILED ---")
+		ui.Both("final output failed syntax validation")
 		return fmt.Errorf("async-merge: error: generated output failed final syntax validation")
 	}
 
 	expectedMembers := parser.UnionMemberKeys(baseBlocks, localBlocks, masterBlocks)
 	missing, memberErr := parser.MissingMembers([]byte(finalContent), localFile, expectedMembers)
 	if memberErr != nil {
+		ui.Both(fmt.Sprintf("member validation error: %v", memberErr))
 		return fmt.Errorf("async-merge: error: member validation failed: %w", memberErr)
 	}
 	if len(missing) > 0 {
-		ui.LogInfo(fmt.Sprintf("--- MEMBER VALIDATION FAILED: dropped %d member(s) ---", len(missing)))
+		ui.Both(fmt.Sprintf("member validation failed: dropped %d member(s)", len(missing)))
 		for _, m := range missing {
-			ui.LogInfo(fmt.Sprintf("missing member: %s", m))
+			ui.Filef("missing member: %s", m)
 		}
 		return fmt.Errorf("async-merge: error: merge dropped structural members: %s", parser.FormatMissingMembers(missing))
 	}
-	ui.LogInfo("structural member validation passed")
 
-	ui.LogInfo("writing resolved merge result")
 	if err := os.WriteFile(localFile, []byte(finalContent), 0644); err != nil {
 		return fmt.Errorf("async-merge: error: failed to write merged content: %w", err)
 	}
 
-	ui.LogInfo(fmt.Sprintf("merge result saved to %s", localFile))
-	
-	// Print the time taken for the operation
-	duration := time.Since(startTime)
-	ui.LogInfo(fmt.Sprintf("merge operation completed in %v", duration))
-	
+	ui.Userf("  done in %s", time.Since(startTime).Round(time.Second))
+	ui.Filef("merge result saved to %s", localFile)
+
 	return nil
 }
 
