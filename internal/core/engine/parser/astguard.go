@@ -12,7 +12,43 @@ import (
 type MemberKey string
 
 func memberKey(b CodeBlock) MemberKey {
+	if b.ParentName != "" {
+		return MemberKey(fmt.Sprintf("%s %s %s", b.ParentName, b.Type, b.Name))
+	}
 	return MemberKey(fmt.Sprintf("%s %s", b.Type, b.Name))
+}
+
+func unqualifiedKey(k MemberKey) MemberKey {
+	parts := strings.SplitN(string(k), " ", 3)
+	if len(parts) == 3 {
+		return MemberKey(parts[1] + " " + parts[2])
+	}
+	return k
+}
+
+func memberPresent(actual map[MemberKey]struct{}, expected MemberKey) bool {
+	if _, ok := actual[expected]; ok {
+		return true
+	}
+	if isQualifiedKey(expected) {
+		return false
+	}
+	uq := unqualifiedKey(expected)
+	if _, ok := actual[uq]; ok {
+		return true
+	}
+	exp := string(expected)
+	for k := range actual {
+		ks := string(k)
+		if ks == exp || ks == string(uq) || strings.HasSuffix(ks, " "+string(uq)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isQualifiedKey(k MemberKey) bool {
+	return len(strings.SplitN(string(k), " ", 3)) == 3
 }
 
 func MemberKeys(blocks []CodeBlock) map[MemberKey]struct{} {
@@ -21,7 +57,9 @@ func MemberKeys(blocks []CodeBlock) map[MemberKey]struct{} {
 		if b.Name == "" || b.Name == "anonymous" {
 			continue
 		}
-		keys[memberKey(b)] = struct{}{}
+		k := memberKey(b)
+		keys[k] = struct{}{}
+		keys[unqualifiedKey(k)] = struct{}{}
 	}
 	return keys
 }
@@ -58,7 +96,7 @@ func MissingMembers(merged []byte, filename string, expected map[MemberKey]struc
 	actual := MemberKeys(blocks)
 	var missing []MemberKey
 	for k := range expected {
-		if _, ok := actual[k]; !ok {
+		if !memberPresent(actual, k) {
 			missing = append(missing, k)
 		}
 	}

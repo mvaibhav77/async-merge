@@ -138,6 +138,52 @@ func findRepoRoot(t *testing.T) string {
 	}
 }
 
+func TestMissingMembers_TwoClassesSameMethodName(t *testing.T) {
+	merged := []byte(`class ServiceA {
+  public handle(): void {}
+}
+class ServiceB {
+  public handle(): void {}
+}`)
+	expected := map[MemberKey]struct{}{
+		"ServiceA method_definition handle": {},
+		"ServiceB method_definition handle": {},
+	}
+
+	missing, err := MissingMembers(merged, "test.ts", expected)
+	if err != nil {
+		t.Fatalf("MissingMembers error: %v", err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("expected both handles present, missing: %v", missing)
+	}
+
+	mergedOneMissing := []byte(`class ServiceA {
+  public handle(): void {}
+}
+class ServiceB {}`)
+	missing, err = MissingMembers(mergedOneMissing, "test.ts", expected)
+	if err != nil {
+		t.Fatalf("MissingMembers error: %v", err)
+	}
+	if len(missing) != 1 {
+		t.Fatalf("expected 1 missing, got %v", missing)
+	}
+}
+
+func TestMemberPresent_QualifiedAndUnqualified(t *testing.T) {
+	actual := map[MemberKey]struct{}{
+		"BillingService method_definition foo": {},
+		"method_definition foo":                {},
+	}
+	if !memberPresent(actual, "method_definition foo") {
+		t.Fatal("unqualified expected should match")
+	}
+	if !memberPresent(actual, "BillingService method_definition foo") {
+		t.Fatal("qualified expected should match")
+	}
+}
+
 func TestFormatMissingMembers(t *testing.T) {
 	got := FormatMissingMembers([]MemberKey{"method_definition foo", "method_definition bar"})
 	if !strings.Contains(got, "method_definition foo") || !strings.Contains(got, "method_definition bar") {
