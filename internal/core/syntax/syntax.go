@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -122,9 +123,15 @@ func GetSitterParser(filename string) *sitter.Parser {
 }
 
 func IsValidSyntax(code string, filename string) bool {
+	ok, _ := ValidateSyntax(code, filename)
+	return ok
+}
+
+// ValidateSyntax checks parse validity and returns a human-readable issue when invalid.
+func ValidateSyntax(code string, filename string) (bool, string) {
 	lang := getSitterLanguage(filename)
 	if lang == nil {
-		return true
+		return true, ""
 	}
 
 	parser := sitter.NewParser()
@@ -132,10 +139,42 @@ func IsValidSyntax(code string, filename string) bool {
 
 	tree, err := parser.ParseCtx(context.Background(), nil, []byte(code))
 	if err != nil {
-		return false
+		return false, err.Error()
 	}
 
-	return !tree.RootNode().HasError()
+	if !tree.RootNode().HasError() {
+		return true, ""
+	}
+
+	if issue := firstSyntaxIssue(tree.RootNode(), []byte(code)); issue != "" {
+		return false, issue
+	}
+	return false, "tree-sitter reported parse errors"
+}
+
+func firstSyntaxIssue(n *sitter.Node, source []byte) string {
+	if n == nil {
+		return ""
+	}
+	if n.IsMissing() || n.Type() == "ERROR" {
+		line := int(n.StartPoint().Row) + 1
+		snippet := n.Content(source)
+		if len(snippet) > 80 {
+			snippet = snippet[:80] + "..."
+		}
+		return fmt.Sprintf("line %d: %s node %q", line, n.Type(), strings.TrimSpace(snippet))
+	}
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		if msg := firstSyntaxIssue(n.NamedChild(i), source); msg != "" {
+			return msg
+		}
+	}
+	for i := 0; i < int(n.ChildCount()); i++ {
+		if msg := firstSyntaxIssue(n.Child(i), source); msg != "" {
+			return msg
+		}
+	}
+	return ""
 }
 
 // IsSupportedLanguage reports whether filename maps to a registered tree-sitter

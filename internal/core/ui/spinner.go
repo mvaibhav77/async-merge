@@ -17,14 +17,13 @@ func StartSpinner(message string) func(finalMessage string) {
 		defer ticker.Stop()
 		frameIndex := 0
 
-		fmt.Fprintf(os.Stderr, "async-merge: %s ", message)
+		fmt.Fprintf(os.Stderr, "async-merge    %s ", message)
 		for {
 			select {
 			case <-done:
-				fmt.Fprintln(os.Stderr)
 				return
 			case <-ticker.C:
-				fmt.Fprintf(os.Stderr, "\rasync-merge: %s %c", message, frames[frameIndex%len(frames)])
+				fmt.Fprintf(os.Stderr, "\rasync-merge    %s %c", message, frames[frameIndex%len(frames)])
 				frameIndex++
 			}
 		}
@@ -33,7 +32,8 @@ func StartSpinner(message string) func(finalMessage string) {
 	return func(finalMessage string) {
 		once.Do(func() {
 			close(done)
-			fmt.Fprintf(os.Stderr, "\rasync-merge: %s\n", finalMessage)
+			time.Sleep(10 * time.Millisecond)
+			fmt.Fprintf(os.Stderr, "\r\033[Kasync-merge    %s\n", finalMessage)
 		})
 	}
 }

@@ -50,8 +50,8 @@ function helperFunc() {
 	// Note: Tree-sitter uses 0-indexed line numbers
 	expectedBlocks := []CodeBlock{
 		{Type: "class_declaration", Name: "ClassA", StartLine: 2, EndLine: 11},
-		{Type: "method_definition", Name: "methodA", StartLine: 3, EndLine: 6},
-		{Type: "method_definition", Name: "methodB", StartLine: 8, EndLine: 10},
+		{Type: "method_definition", Name: "methodA", ParentName: "ClassA", StartLine: 3, EndLine: 6},
+		{Type: "method_definition", Name: "methodB", ParentName: "ClassA", StartLine: 8, EndLine: 10},
 		{Type: "function_declaration", Name: "helperFunc", StartLine: 13, EndLine: 15},
 	}
 

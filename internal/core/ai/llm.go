@@ -2,23 +2,36 @@ package ai
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"async-merge/internal/core/ui"
 )
 
-const systemPrompt = `You are an expert strict code merging engine. Resolve the Git conflict markers in the provided file.
-CRITICAL INSTRUCTIONS:
-1. You MUST keep the logic, interfaces, and variables from BOTH branches.
-2. If two branches modify the same switch statement, combine all cases.
-3. If two branches modify the same function, interleave their logic. DO NOT delete one feature in favor of another.
-Output ONLY the valid, merged code inside <merged> tags. No explanations. No markdown formatting outside the tags.`
+const (
+	llmRequestTimeout   = 20 * time.Second
+	maxTransportRetries = 3
+)
+
+var llmClient = &http.Client{Timeout: llmRequestTimeout}
+
+type statusError struct {
+	status int
+	msg    string
+}
+
+func (e *statusError) Error() string {
+	return e.msg
+}
 
 type OllamaOptions struct {
 	Temperature float32 `json:"temperature"`
@@ -56,20 +69,73 @@ type GroqResponse struct {
 
 func ResolveWithLLM(prompt string) (string, error) {
 	if os.Getenv("GROQ_API_KEY") != "" {
-		ui.LogInfo("attempting groq API resolution")
-		resolvedCode, err := ResolveWithGroq(prompt)
+		ui.File("attempting groq API resolution")
+		resolvedCode, err := resolveWithGroqRetry(prompt)
 		if err == nil {
-			ui.LogInfo("✅ groq API call succeeded")
+			ui.File("groq API call succeeded")
 			return resolvedCode, nil
 		}
-
-		ui.LogInfo(fmt.Sprintf("❌ groq API call failed (%v); falling back to ollama", err))
+		ui.Filef("groq API call failed (%v); falling back to ollama", err)
 	}
 
-	return ResolveWithOllama(prompt)
+	return resolveWithOllamaRetry(prompt)
 }
 
-func ResolveWithOllama(prompt string) (string, error) {
+func resolveWithGroqRetry(prompt string) (string, error) {
+	var lastErr error
+	for attempt := 1; attempt <= maxTransportRetries; attempt++ {
+		resolvedCode, err := resolveWithGroqOnce(prompt)
+		if err == nil {
+			return resolvedCode, nil
+		}
+		lastErr = err
+		if !isRetriable(err) || attempt == maxTransportRetries {
+			return "", lastErr
+		}
+		ui.Filef("groq transport retry %d/%d: %v", attempt, maxTransportRetries, err)
+	}
+	return "", lastErr
+}
+
+func resolveWithOllamaRetry(prompt string) (string, error) {
+	var lastErr error
+	for attempt := 1; attempt <= maxTransportRetries; attempt++ {
+		resolvedCode, err := resolveWithOllamaOnce(prompt)
+		if err == nil {
+			ui.File("ollama API call succeeded")
+			return resolvedCode, nil
+		}
+		lastErr = err
+		if !isRetriable(err) || attempt == maxTransportRetries {
+			return "", lastErr
+		}
+		ui.Filef("ollama transport retry %d/%d: %v", attempt, maxTransportRetries, err)
+	}
+	return "", lastErr
+}
+
+func isRetriable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.status == 429 || se.status == 502 || se.status == 503 || se.status == 504
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "timeout") ||
+		strings.Contains(msg, "connection refused") ||
+		strings.Contains(msg, "connection reset")
+}
+
+func resolveWithOllamaOnce(prompt string) (string, error) {
 	model := os.Getenv("OLLAMA_MODEL")
 	if model == "" {
 		model = "qwen2.5-coder"
@@ -80,11 +146,11 @@ func ResolveWithOllama(prompt string) (string, error) {
 		endpoint = "http://localhost:11434/api/generate"
 	}
 
-	ui.LogInfo(fmt.Sprintf("attempting ollama API resolution (model=%s, endpoint=%s)", model, endpoint))
+	ui.Filef("ollama request model=%s endpoint=%s", model, endpoint)
 
 	reqData := OllamaRequest{
 		Model:  model,
-		System: systemPrompt,
+		System: SystemPrompt(),
 		Prompt: prompt,
 		Stream: false,
 		Options: OllamaOptions{
@@ -97,7 +163,7 @@ func ResolveWithOllama(prompt string) (string, error) {
 		return "", err
 	}
 
-	resp, err := http.Post(endpoint, "application/json", bytes.NewBuffer(jsonData))
+	resp, err := llmClient.Post(endpoint, "application/json", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return "", err
 	}
@@ -108,22 +174,25 @@ func ResolveWithOllama(prompt string) (string, error) {
 		return "", err
 	}
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", &statusError{status: resp.StatusCode, msg: fmt.Sprintf("ollama API returned status %d", resp.StatusCode)}
+	}
+
 	var ollamaResp OllamaResponse
 	if err := json.Unmarshal(bodyBytes, &ollamaResp); err != nil {
 		return "", err
 	}
 
-	ui.LogInfo("ollama API call succeeded")
-	return cleanLLMOutput(ollamaResp.Response), nil
+	cleaned := cleanLLMOutput(ollamaResp.Response)
+	ui.Filef("ollama cleaned output:\n%s", cleaned)
+	return cleaned, nil
 }
 
-func ResolveWithGroq(prompt string) (string, error) {
+func resolveWithGroqOnce(prompt string) (string, error) {
 	apiKey := os.Getenv("GROQ_API_KEY")
 	if apiKey == "" {
 		return "", fmt.Errorf("GROQ_API_KEY is not set")
 	}
-
-	fmt.Printf("DEBUG: API Key Length is %d\n", len(apiKey))
 
 	model := os.Getenv("GROQ_MODEL")
 	if model == "" {
@@ -135,19 +204,13 @@ func ResolveWithGroq(prompt string) (string, error) {
 		endpoint = "https://api.groq.com/openai/v1/chat/completions"
 	}
 
-	ui.LogInfo(fmt.Sprintf("groq: model=%s, endpoint=%s", model, endpoint))
+	ui.Filef("groq request model=%s endpoint=%s", model, endpoint)
 
 	reqData := GroqRequest{
 		Model: model,
 		Messages: []groqMessage{
-			{
-				Role:    "system",
-				Content: systemPrompt,
-			},
-			{
-				Role:    "user",
-				Content: prompt,
-			},
+			{Role: "system", Content: SystemPrompt()},
+			{Role: "user", Content: prompt},
 		},
 		Temperature: 0.0,
 		Stream:      false,
@@ -165,7 +228,7 @@ func ResolveWithGroq(prompt string) (string, error) {
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := llmClient.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -177,7 +240,7 @@ func ResolveWithGroq(prompt string) (string, error) {
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("groq API returned status %d", resp.StatusCode)
+		return "", &statusError{status: resp.StatusCode, msg: fmt.Sprintf("groq API returned status %d", resp.StatusCode)}
 	}
 
 	var groqResp GroqResponse
@@ -189,26 +252,26 @@ func ResolveWithGroq(prompt string) (string, error) {
 		return "", fmt.Errorf("groq API returned no choices")
 	}
 
-	ui.LogInfo("groq API call succeeded")
-	return cleanLLMOutput(groqResp.Choices[0].Message.Content), nil
+	cleaned := cleanLLMOutput(groqResp.Choices[0].Message.Content)
+	ui.Filef("groq cleaned output:\n%s", cleaned)
+	return cleaned, nil
 }
 
 func cleanLLMOutput(raw string) string {
-  reXML := regexp.MustCompile(`(?s)<merged>\s*(.*?)\s*(</merged>|$)`)
-  xmlMatches := reXML.FindStringSubmatch(raw)
+	reXML := regexp.MustCompile(`(?s)<merged>\s*(.*?)\s*(</merged>|$)`)
+	xmlMatches := reXML.FindStringSubmatch(raw)
 
-  code := raw
-  if len(xmlMatches) > 1 {
-    code = xmlMatches[1]
-  }
+	code := raw
+	if len(xmlMatches) > 1 {
+		code = xmlMatches[1]
+	}
 
-  trimmed := strings.TrimSpace(code)
-  ui.LogInfo(fmt.Sprintf("cleaning LLM output: %s", trimmed))
+	trimmed := strings.TrimSpace(code)
 	reFences := regexp.MustCompile("(?s)```[^\\n]*\\s*(.*?)\\s*```")
-  fenceMatches := reFences.FindStringSubmatch(trimmed)
-  if len(fenceMatches) > 1 {
-    return strings.TrimSpace(fenceMatches[1])
-  }
+	fenceMatches := reFences.FindStringSubmatch(trimmed)
+	if len(fenceMatches) > 1 {
+		return strings.TrimSpace(fenceMatches[1])
+	}
 
-  return trimmed
+	return trimmed
 }
