@@ -57,8 +57,8 @@ func Run(args []string) error {
 			return fmt.Errorf("async-merge: error: failed to write mergiraf output: %w", writeErr)
 		}
 
-		if !syntax.IsValidSyntax(string(output), localFile) {
-			ui.Both("structural merge output failed syntax validation")
+		if ok, issue := syntax.ValidateSyntax(string(output), localFile); !ok {
+			reportSyntaxFailure("structural merge output failed syntax validation", issue)
 			return fmt.Errorf("async-merge: error: mergiraf output failed syntax validation")
 		}
 
@@ -149,9 +149,9 @@ CRITICAL INSTRUCTIONS:
 		stopSpinner("language model responded")
 
 		if resolveErr != nil {
-			ui.Both(fmt.Sprintf("failed to resolve conflict %d/%d (%s)", i+1, len(chunks), chunk.Path))
-			ui.Filef("AI API error on conflict %d: %v", i+1, resolveErr)
-			return fmt.Errorf("async-merge: error: failed to resolve conflict %d: %w", i+1, resolveErr)
+			reportChunkFailure(i, len(chunks), chunk, resolveErr)
+			return fmt.Errorf("async-merge: error: failed to resolve conflict %d/%d (%s): %w",
+				i+1, len(chunks), chunk.Path, resolveErr)
 		}
 		resolvedStrings = append(resolvedStrings, resolvedCode)
 	}
@@ -161,14 +161,17 @@ CRITICAL INSTRUCTIONS:
 
 	finalContent, applyErr := parser.ApplyResolutions(contentStr, chunks, resolvedStrings)
 	if applyErr != nil {
+		ui.Userf("error: apply resolution failed after %d conflict(s)", len(chunks))
+		ui.User("  hint: no changes written")
 		ui.Both(fmt.Sprintf("apply resolution failed: %v", applyErr))
 		return fmt.Errorf("async-merge: error: %w", applyErr)
 	}
 
 	ui.Filef("final merged content:\n%s", finalContent)
 
-	if !syntax.IsValidSyntax(finalContent, localFile) {
-		ui.Both("final output failed syntax validation")
+	if ok, issue := syntax.ValidateSyntax(finalContent, localFile); !ok {
+		reportSyntaxFailure("final output failed syntax validation", issue)
+		ui.Userf("  hint: all %d conflict(s) were resolved; no changes written", len(chunks))
 		return fmt.Errorf("async-merge: error: generated output failed final syntax validation")
 	}
 
@@ -179,6 +182,8 @@ CRITICAL INSTRUCTIONS:
 		return fmt.Errorf("async-merge: error: member validation failed: %w", memberErr)
 	}
 	if len(missing) > 0 {
+		ui.Userf("error: member validation failed (%d member(s) dropped)", len(missing))
+		ui.Userf("  hint: all %d conflict(s) were resolved; no changes written", len(chunks))
 		ui.Both(fmt.Sprintf("member validation failed: dropped %d member(s)", len(missing)))
 		for _, m := range missing {
 			ui.Filef("missing member: %s", m)
@@ -201,4 +206,23 @@ func RunGitMerge(args []string) int {
 }
 
 func RunCLI(args []string) {
+}
+
+func reportChunkFailure(index, total int, chunk parser.ConflictChunk, err error) {
+	ui.Userf("error: failed at conflict %d/%d (%s)", index+1, total, chunk.Path)
+	if index > 0 {
+		ui.Userf("  hint: %d conflict(s) resolved before failure; no changes written", index)
+	} else {
+		ui.User("  hint: no changes written")
+	}
+	ui.Filef("chunk %d/%d resolution error (scope=%s): %v", index+1, total, chunk.Path, err)
+	ui.Filef("chunk %d/%d conflict block:\n%s", index+1, total, chunk.TargetCode)
+}
+
+func reportSyntaxFailure(summary, issue string) {
+	ui.Both(summary)
+	if issue != "" {
+		ui.Userf("  syntax issue: %s", issue)
+		ui.Filef("syntax issue detail: %s", issue)
+	}
 }
