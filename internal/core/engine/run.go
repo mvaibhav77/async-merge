@@ -39,9 +39,11 @@ func Run(args []string) error {
 	ui.User(filepath.Base(localFile))
 	ui.Filef("merge inputs: base=%s local=%s master=%s", baseFile, localFile, masterFile)
 
-	baseBytes, _ := os.ReadFile(baseFile)
-	localBytes, _ := os.ReadFile(localFile)
-	masterBytes, _ := os.ReadFile(masterFile)
+	baseBytes, localBytes, masterBytes, err := readMergeInputs(baseFile, localFile, masterFile)
+	if err != nil {
+		ui.Both(err.Error())
+		return fmt.Errorf("async-merge: error: %w", err)
+	}
 
 	ui.User("  running structural merge...")
 	ui.File("running mergiraf for structural resolution")
@@ -69,9 +71,22 @@ func Run(args []string) error {
 
 	var allBlocks []parser.CodeBlock
 	var baseBlocks, localBlocks, masterBlocks []parser.CodeBlock
-	baseBlocks, _ = parser.MapCleanFile(tsParser, baseBytes)
-	localBlocks, _ = parser.MapCleanFile(tsParser, localBytes)
-	masterBlocks, _ = parser.MapCleanFile(tsParser, masterBytes)
+
+	baseBlocks, err = parser.MapCleanFile(tsParser, baseBytes)
+	if err != nil {
+		ui.Both(fmt.Sprintf("AST mapping failed for base: %v", err))
+		return fmt.Errorf("async-merge: error: map base file: %w", err)
+	}
+	localBlocks, err = parser.MapCleanFile(tsParser, localBytes)
+	if err != nil {
+		ui.Both(fmt.Sprintf("AST mapping failed for local: %v", err))
+		return fmt.Errorf("async-merge: error: map local file: %w", err)
+	}
+	masterBlocks, err = parser.MapCleanFile(tsParser, masterBytes)
+	if err != nil {
+		ui.Both(fmt.Sprintf("AST mapping failed for master: %v", err))
+		return fmt.Errorf("async-merge: error: map master file: %w", err)
+	}
 	allBlocks = append(allBlocks, localBlocks...)
 	allBlocks = append(allBlocks, masterBlocks...)
 
