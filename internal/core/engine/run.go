@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"time"
 
 	"async-merge/internal/core/ai"
+	"async-merge/internal/core/debounce"
 	"async-merge/internal/core/engine/parser"
 	"async-merge/internal/core/syntax"
 	"async-merge/internal/core/ui"
@@ -79,6 +81,15 @@ func Run(args []string) error {
 	}
 
 	ui.LogInfo(fmt.Sprintf("extracted %d conflict chunk(s) for AI resolution", len(chunks)))
+
+	mergeKey := debounce.Key(contentStr)
+	if err := debounce.CheckAndIncrement(mergeKey); err != nil {
+		if errors.Is(err, debounce.ErrTooManyAttempts) {
+			ui.LogInfo(fmt.Sprintf("attempt cap reached for this conflict (max %d in %v)", debounce.MaxAttempts, debounce.AttemptWindow))
+			return fmt.Errorf("async-merge: too many attempts for this conflict; wait or change inputs")
+		}
+		return fmt.Errorf("async-merge: error: %w", err)
+	}
 
 	// print contentStr
 	// ui.LogInfo(fmt.Sprintf("Merged Content:\n%s", contentStr))
