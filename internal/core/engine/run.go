@@ -1,13 +1,14 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"time"
 
 	"async-merge/internal/core/ai"
-	"async-merge/internal/core/cache"
+	"async-merge/internal/core/debounce"
 	"async-merge/internal/core/engine/parser"
 	"async-merge/internal/core/syntax"
 	"async-merge/internal/core/ui"
@@ -24,9 +25,9 @@ func Run(args []string) error {
 	localFile := args[1]
 	masterFile := args[2]
 
-	if syntax.IsLockFile(baseFile) || syntax.IsLockFile(localFile) || syntax.IsLockFile(masterFile) {
-		ui.LogInfo("skipping AI merge for lockfile; deferring to standard Git")
-		return fmt.Errorf("async-merge: lockfile detected; fallback to standard Git merge")
+	if !syntax.IsSupportedLanguage(localFile) {
+		ui.LogInfo("skipping AI merge for unsupported file type; deferring to standard Git")
+		return fmt.Errorf("async-merge: unsupported file type; fallback to standard Git merge")
 	}
 
 	// CRITICAL: Read pristine files BEFORE Mergiraf potentially corrupts them with conflict markers
@@ -62,17 +63,12 @@ func Run(args []string) error {
 	var allBlocks []parser.CodeBlock
 	var baseBlocks, localBlocks, masterBlocks []parser.CodeBlock
 	tsParser := syntax.GetSitterParser(localFile)
-	
-	if tsParser != nil {
-		ui.LogInfo("language supported: mapping clean AST bounding boxes")
-		baseBlocks, _ = parser.MapCleanFile(tsParser, baseBytes)
-		localBlocks, _ = parser.MapCleanFile(tsParser, localBytes)
-		masterBlocks, _ = parser.MapCleanFile(tsParser, masterBytes)
-		allBlocks = append(allBlocks, localBlocks...)
-		allBlocks = append(allBlocks, masterBlocks...)
-	} else {
-		ui.LogInfo("unstructured file: defaulting to textual text-chunking")
-	}
+	ui.LogInfo("language supported: mapping clean AST bounding boxes")
+	baseBlocks, _ = parser.MapCleanFile(tsParser, baseBytes)
+	localBlocks, _ = parser.MapCleanFile(tsParser, localBytes)
+	masterBlocks, _ = parser.MapCleanFile(tsParser, masterBytes)
+	allBlocks = append(allBlocks, localBlocks...)
+	allBlocks = append(allBlocks, masterBlocks...)
 
 	// ==========================================
 	// STEP 2: THE MUSCLE (SURGICAL EXTRACTION)
@@ -85,6 +81,15 @@ func Run(args []string) error {
 	}
 
 	ui.LogInfo(fmt.Sprintf("extracted %d conflict chunk(s) for AI resolution", len(chunks)))
+
+	mergeKey := debounce.Key(contentStr)
+	if err := debounce.CheckAndIncrement(mergeKey); err != nil {
+		if errors.Is(err, debounce.ErrTooManyAttempts) {
+			ui.LogInfo(fmt.Sprintf("attempt cap reached for this conflict (max %d in %v)", debounce.MaxAttempts, debounce.AttemptWindow))
+			return fmt.Errorf("async-merge: too many attempts for this conflict; wait or change inputs")
+		}
+		return fmt.Errorf("async-merge: error: %w", err)
+	}
 
 	// print contentStr
 	// ui.LogInfo(fmt.Sprintf("Merged Content:\n%s", contentStr))
@@ -117,7 +122,7 @@ func Run(args []string) error {
 		// print original conflict block
 		ui.LogInfo(fmt.Sprintf("Conflict Block:\n%s", chunk.TargetCode))	
 
-		initialPrompt := fmt.Sprintf(`You are an expert code merging engine. Your ONLY job is to resolve the diff3 Git conflict markers.
+		prompt := fmt.Sprintf(`You are an expert code merging engine. Your ONLY job is to resolve the diff3 Git conflict markers.
 
 AST SCOPE / SEMANTIC LOCATION:
 %s
@@ -145,50 +150,29 @@ CRITICAL INSTRUCTIONS:
 
 `, chunk.Path, chunk.ContextBefore, chunk.ContextAfter, chunk.TargetCode, "```")
 
-		prompt := initialPrompt
 		var resolvedCode string
 		var resolveErr error
 		maxRetries := 3
 		success := false
-		wasCached := false
 
-		if true {
-			for attempt := 1; attempt <= maxRetries; attempt++ {
-				if attempt == 1 {
-					if cachedCode, hit := cache.Get(initialPrompt); hit {
-						ui.LogInfo("cache hit! using deterministic previous resolution")
-						resolvedCode = cachedCode
-						wasCached = true
-						success = true // Assume cache is valid code
-						break
-					}
-				}
-
-				if !wasCached {
-					stepName := "requesting semantic resolution from language model"
-					if attempt > 1 {
-						stepName = fmt.Sprintf("syntax error detected. requesting self-healing fix (attempt %d/%d)", attempt, maxRetries)
-					}
-
-					ui.LogInfo(stepName)
-					stopSpinner := ui.StartSpinner("waiting for language model response")
-					resolvedCode, resolveErr = ai.ResolveWithLLM(prompt)
-					stopSpinner("language model response received")
-
-					if resolveErr != nil {
-						ui.LogInfo(fmt.Sprintf("AI API error: %v", resolveErr))
-						continue
-					}
-				}
-
-				// Since we chunked it, we can't easily validate isolated syntax until we stitch it.
-				// We will rely on the final file validation for safety.
-				success = true
-				if !wasCached {
-					_ = cache.Set(initialPrompt, resolvedCode)
-				}
-				break
+		for attempt := 1; attempt <= maxRetries; attempt++ {
+			stepName := "requesting semantic resolution from language model"
+			if attempt > 1 {
+				stepName = fmt.Sprintf("syntax error detected. requesting self-healing fix (attempt %d/%d)", attempt, maxRetries)
 			}
+
+			ui.LogInfo(stepName)
+			stopSpinner := ui.StartSpinner("waiting for language model response")
+			resolvedCode, resolveErr = ai.ResolveWithLLM(prompt)
+			stopSpinner("language model response received")
+
+			if resolveErr != nil {
+				ui.LogInfo(fmt.Sprintf("AI API error: %v", resolveErr))
+				continue
+			}
+
+			success = true
+			break
 		}
 
 		if !success {
@@ -217,21 +201,19 @@ CRITICAL INSTRUCTIONS:
 		return fmt.Errorf("async-merge: error: generated output failed final syntax validation")
 	}
 
-	if tsParser != nil {
-		expectedMembers := parser.UnionMemberKeys(baseBlocks, localBlocks, masterBlocks)
-		missing, memberErr := parser.MissingMembers([]byte(finalContent), localFile, expectedMembers)
-		if memberErr != nil {
-			return fmt.Errorf("async-merge: error: member validation failed: %w", memberErr)
-		}
-		if len(missing) > 0 {
-			ui.LogInfo(fmt.Sprintf("--- MEMBER VALIDATION FAILED: dropped %d member(s) ---", len(missing)))
-			for _, m := range missing {
-				ui.LogInfo(fmt.Sprintf("missing member: %s", m))
-			}
-			return fmt.Errorf("async-merge: error: merge dropped structural members: %s", parser.FormatMissingMembers(missing))
-		}
-		ui.LogInfo("structural member validation passed")
+	expectedMembers := parser.UnionMemberKeys(baseBlocks, localBlocks, masterBlocks)
+	missing, memberErr := parser.MissingMembers([]byte(finalContent), localFile, expectedMembers)
+	if memberErr != nil {
+		return fmt.Errorf("async-merge: error: member validation failed: %w", memberErr)
 	}
+	if len(missing) > 0 {
+		ui.LogInfo(fmt.Sprintf("--- MEMBER VALIDATION FAILED: dropped %d member(s) ---", len(missing)))
+		for _, m := range missing {
+			ui.LogInfo(fmt.Sprintf("missing member: %s", m))
+		}
+		return fmt.Errorf("async-merge: error: merge dropped structural members: %s", parser.FormatMissingMembers(missing))
+	}
+	ui.LogInfo("structural member validation passed")
 
 	ui.LogInfo("writing resolved merge result")
 	if err := os.WriteFile(localFile, []byte(finalContent), 0644); err != nil {
