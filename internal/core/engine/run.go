@@ -24,9 +24,9 @@ func Run(args []string) error {
 	localFile := args[1]
 	masterFile := args[2]
 
-	if syntax.IsLockFile(baseFile) || syntax.IsLockFile(localFile) || syntax.IsLockFile(masterFile) {
-		ui.LogInfo("skipping AI merge for lockfile; deferring to standard Git")
-		return fmt.Errorf("async-merge: lockfile detected; fallback to standard Git merge")
+	if !syntax.IsSupportedLanguage(localFile) {
+		ui.LogInfo("skipping AI merge for unsupported file type; deferring to standard Git")
+		return fmt.Errorf("async-merge: unsupported file type; fallback to standard Git merge")
 	}
 
 	// CRITICAL: Read pristine files BEFORE Mergiraf potentially corrupts them with conflict markers
@@ -62,17 +62,12 @@ func Run(args []string) error {
 	var allBlocks []parser.CodeBlock
 	var baseBlocks, localBlocks, masterBlocks []parser.CodeBlock
 	tsParser := syntax.GetSitterParser(localFile)
-	
-	if tsParser != nil {
-		ui.LogInfo("language supported: mapping clean AST bounding boxes")
-		baseBlocks, _ = parser.MapCleanFile(tsParser, baseBytes)
-		localBlocks, _ = parser.MapCleanFile(tsParser, localBytes)
-		masterBlocks, _ = parser.MapCleanFile(tsParser, masterBytes)
-		allBlocks = append(allBlocks, localBlocks...)
-		allBlocks = append(allBlocks, masterBlocks...)
-	} else {
-		ui.LogInfo("unstructured file: defaulting to textual text-chunking")
-	}
+	ui.LogInfo("language supported: mapping clean AST bounding boxes")
+	baseBlocks, _ = parser.MapCleanFile(tsParser, baseBytes)
+	localBlocks, _ = parser.MapCleanFile(tsParser, localBytes)
+	masterBlocks, _ = parser.MapCleanFile(tsParser, masterBytes)
+	allBlocks = append(allBlocks, localBlocks...)
+	allBlocks = append(allBlocks, masterBlocks...)
 
 	// ==========================================
 	// STEP 2: THE MUSCLE (SURGICAL EXTRACTION)
@@ -217,21 +212,19 @@ CRITICAL INSTRUCTIONS:
 		return fmt.Errorf("async-merge: error: generated output failed final syntax validation")
 	}
 
-	if tsParser != nil {
-		expectedMembers := parser.UnionMemberKeys(baseBlocks, localBlocks, masterBlocks)
-		missing, memberErr := parser.MissingMembers([]byte(finalContent), localFile, expectedMembers)
-		if memberErr != nil {
-			return fmt.Errorf("async-merge: error: member validation failed: %w", memberErr)
-		}
-		if len(missing) > 0 {
-			ui.LogInfo(fmt.Sprintf("--- MEMBER VALIDATION FAILED: dropped %d member(s) ---", len(missing)))
-			for _, m := range missing {
-				ui.LogInfo(fmt.Sprintf("missing member: %s", m))
-			}
-			return fmt.Errorf("async-merge: error: merge dropped structural members: %s", parser.FormatMissingMembers(missing))
-		}
-		ui.LogInfo("structural member validation passed")
+	expectedMembers := parser.UnionMemberKeys(baseBlocks, localBlocks, masterBlocks)
+	missing, memberErr := parser.MissingMembers([]byte(finalContent), localFile, expectedMembers)
+	if memberErr != nil {
+		return fmt.Errorf("async-merge: error: member validation failed: %w", memberErr)
 	}
+	if len(missing) > 0 {
+		ui.LogInfo(fmt.Sprintf("--- MEMBER VALIDATION FAILED: dropped %d member(s) ---", len(missing)))
+		for _, m := range missing {
+			ui.LogInfo(fmt.Sprintf("missing member: %s", m))
+		}
+		return fmt.Errorf("async-merge: error: merge dropped structural members: %s", parser.FormatMissingMembers(missing))
+	}
+	ui.LogInfo("structural member validation passed")
 
 	ui.LogInfo("writing resolved merge result")
 	if err := os.WriteFile(localFile, []byte(finalContent), 0644); err != nil {
