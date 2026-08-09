@@ -77,9 +77,10 @@ func TestMissingMembers_AllPresent(t *testing.T) {
 
 func TestBillingFixtureUnionIncludesSyncCustomerProfile(t *testing.T) {
 	root := findRepoRoot(t)
+	fx := filepath.Join(root, "test", "fixtures", "billing")
 	read := func(name string) []byte {
 		t.Helper()
-		data, err := os.ReadFile(filepath.Join(root, "testFiles", name))
+		data, err := os.ReadFile(filepath.Join(fx, name))
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
