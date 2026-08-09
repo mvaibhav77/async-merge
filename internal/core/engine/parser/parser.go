@@ -396,28 +396,159 @@ func capExpansion(lines []string, chunk ConflictChunk, maxFactor int) []string {
 	return lines[:maxLines]
 }
 
+// braceDeltaOutsideStrings counts { / } outside quotes and template literals.
+// Template `${...}` braces must not look like structural opens/closes.
+func braceDeltaOutsideStrings(line string) int {
+	depth := 0
+	inSingle, inDouble, inTemplate := false, false, false
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if (inSingle || inDouble || inTemplate) && ch == '\\' {
+			escaped = true
+			continue
+		}
+		if inSingle {
+			if ch == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inTemplate {
+			if ch == '`' {
+				inTemplate = false
+				continue
+			}
+			// Skip ${ ... } interpolation (naive balanced scan).
+			if ch == '$' && i+1 < len(line) && line[i+1] == '{' {
+				i += 2
+				nested := 1
+				for i < len(line) && nested > 0 {
+					switch line[i] {
+					case '{':
+						nested++
+					case '}':
+						nested--
+					case '\\':
+						i++
+					case '\'', '"', '`':
+						// ignore string starts inside ${} for this rough scan
+					}
+					if nested > 0 {
+						i++
+					}
+				}
+				continue
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inTemplate = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+		}
+	}
+	return depth
+}
+
 func braceDepth(lines []string) int {
 	depth := 0
 	for _, line := range lines {
-		for _, ch := range line {
-			switch ch {
-			case '{':
-				depth++
-			case '}':
-				depth--
-			}
-		}
+		depth += braceDeltaOutsideStrings(line)
 	}
 	return depth
 }
 
 func resolvedOpensBrace(lines []string) bool {
 	for _, line := range lines {
-		if strings.Contains(line, "{") {
+		if strings.Contains(stripJSStrings(line), "{") {
 			return true
 		}
 	}
 	return false
+}
+
+// stripJSStrings removes '…', "…", and `…` (with ${} skipped) for structural scans.
+func stripJSStrings(line string) string {
+	var b strings.Builder
+	inSingle, inDouble, inTemplate := false, false, false
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if (inSingle || inDouble || inTemplate) && ch == '\\' {
+			escaped = true
+			continue
+		}
+		if inSingle {
+			if ch == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inTemplate {
+			if ch == '`' {
+				inTemplate = false
+				continue
+			}
+			if ch == '$' && i+1 < len(line) && line[i+1] == '{' {
+				i += 2
+				nested := 1
+				for i < len(line) && nested > 0 {
+					switch line[i] {
+					case '{':
+						nested++
+					case '}':
+						nested--
+					case '\\':
+						i++
+					}
+					if nested > 0 {
+						i++
+					}
+				}
+				continue
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inTemplate = true
+		default:
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
 }
 
 func isStructuralCloserLine(line string) bool {

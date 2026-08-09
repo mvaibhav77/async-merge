@@ -6,7 +6,7 @@ BASE_FILE ?= testFiles/base.ts
 LOCAL_FILE ?= testFiles/local.ts
 MASTER_FILE ?= testFiles/master.ts
 
-.PHONY: all build build-opt test test-unit test-integration test-e2e test-all run run-dev clean tidy reset-local reset-debounce
+.PHONY: all build build-opt test test-unit test-integration test-e2e test-all smoke-git-driver run run-dev clean tidy reset-local reset-debounce
 
 all: tidy build test
 
@@ -37,6 +37,12 @@ test-e2e:
 	go test -tags=e2e ./test/e2e/... -count=1 -timeout 120s
 
 test-all: test test-e2e
+
+# Dev-only: real Git merge driver + mergiraf + live LLM (loads .env if present).
+# Not wired into make test / CI.
+smoke-git-driver: build
+	@echo "🔥 Dev smoke: Git merge driver (live)"
+	@bash scripts/smoke-git-driver.sh
 
 run: build
 	@echo "🚀 Running async-merge on test files..."
