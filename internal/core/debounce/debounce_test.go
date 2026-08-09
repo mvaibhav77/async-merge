@@ -12,8 +12,8 @@ import (
 func testSetup(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	overrideCacheDir = dir
-	t.Cleanup(func() { overrideCacheDir = "" })
+	SetCacheDirForTest(dir)
+	t.Cleanup(func() { SetCacheDirForTest("") })
 	return dir
 }
 
