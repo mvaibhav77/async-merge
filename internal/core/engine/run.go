@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -15,7 +14,14 @@ import (
 	"async-merge/internal/core/ui"
 )
 
+// Run is the production entrypoint (mergiraf + default LLM).
 func Run(args []string) error {
+	return RunWith(args, DefaultOptions())
+}
+
+// RunWith executes the merge pipeline with injectable dependencies (for tests).
+func RunWith(args []string, opts Options) error {
+	opts = opts.withDefaults()
 	startTime := time.Now()
 
 	if len(args) < 3 {
@@ -48,8 +54,7 @@ func Run(args []string) error {
 	ui.User("  running structural merge...")
 	ui.File("running mergiraf for structural resolution")
 
-	cmd := exec.Command("mergiraf", "merge", baseFile, localFile, masterFile)
-	output, err := cmd.CombinedOutput()
+	output, err := opts.StructuralMerge(baseFile, localFile, masterFile)
 	ui.Filef("mergiraf completed with status: %v", err)
 
 	if err == nil {
@@ -101,13 +106,15 @@ func Run(args []string) error {
 	ui.Userf("  structural merge failed → %d conflict(s) found", len(chunks))
 	ui.Filef("extracted %d conflict chunk(s)", len(chunks))
 
-	mergeKey := debounce.Key(contentStr)
-	if err := debounce.CheckAndIncrement(mergeKey); err != nil {
-		if errors.Is(err, debounce.ErrTooManyAttempts) {
-			ui.Both(fmt.Sprintf("attempt cap reached (max %d in %s)", debounce.MaxAttempts, debounce.AttemptWindow))
-			return fmt.Errorf("async-merge: too many attempts for this conflict; wait or change inputs")
+	if !opts.SkipDebounce {
+		mergeKey := debounce.Key(contentStr)
+		if err := debounce.CheckAndIncrement(mergeKey); err != nil {
+			if errors.Is(err, debounce.ErrTooManyAttempts) {
+				ui.Both(fmt.Sprintf("attempt cap reached (max %d in %s)", debounce.MaxAttempts, debounce.AttemptWindow))
+				return fmt.Errorf("async-merge: too many attempts for this conflict; wait or change inputs")
+			}
+			return fmt.Errorf("async-merge: error: %w", err)
 		}
-		return fmt.Errorf("async-merge: error: %w", err)
 	}
 
 	var resolvedStrings []string
@@ -119,7 +126,7 @@ func Run(args []string) error {
 		prompt := ai.BuildChunkPrompt(chunk.Path, chunk.ContextBefore, chunk.ContextAfter, chunk.TargetCode)
 
 		stopSpinner := ui.StartSpinner("waiting for language model")
-		resolvedCode, resolveErr := ai.ResolveWithLLM(prompt)
+		resolvedCode, resolveErr := opts.Resolver.Resolve(prompt)
 		stopSpinner("language model responded")
 
 		if resolveErr != nil {

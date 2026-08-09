@@ -6,7 +6,7 @@ BASE_FILE ?= testFiles/base.ts
 LOCAL_FILE ?= testFiles/local.ts
 MASTER_FILE ?= testFiles/master.ts
 
-.PHONY: all build build-opt test run run-dev clean tidy reset-local
+.PHONY: all build build-opt test test-unit test-integration test-e2e test-all run run-dev clean tidy reset-local reset-debounce
 
 all: tidy build test
 
@@ -20,9 +20,23 @@ build-opt:
 	go build -ldflags=$(LDFLAGS) -o $(APP_NAME) ./cmd/async-merge
 	go build -ldflags=$(LDFLAGS) -o $(DRIVER_NAME) ./cmd/git-driver
 
-test:
-	@echo "🧪 Running test suite..."
-	go test ./internal/... -v
+# Default CI suite: unit + offline integration (no live API / real mergiraf).
+test: test-unit test-integration
+
+test-unit:
+	@echo "🧪 Unit tests (./internal/...)"
+	go test ./internal/... -count=1
+
+test-integration:
+	@echo "🧪 Integration tests (offline RunWith + mocked LLM/mergiraf)"
+	go test ./test/integration/... -count=1
+
+# Opt-in black-box CLI E2E (build tags). Uses fake mergiraf on PATH + httptest Groq.
+test-e2e:
+	@echo "🧪 E2E tests (black-box CLI)"
+	go test -tags=e2e ./test/e2e/... -count=1 -timeout 120s
+
+test-all: test test-e2e
 
 run: build
 	@echo "🚀 Running async-merge on test files..."

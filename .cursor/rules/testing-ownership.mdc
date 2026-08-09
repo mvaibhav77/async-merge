@@ -1,0 +1,30 @@
+---
+description: After any code change, own unit/integration/E2E test updates; remind developer if they skip them
+alwaysApply: true
+---
+
+# Testing ownership (mandatory)
+
+After **any** production code change in this repo, the agent owns the test impact:
+
+1. **Write or update unit tests** in the touched package (`internal/.../*_test.go`).
+2. **Update higher layers when the contract moved:**
+   - Pipeline / `RunWith` / fail-closed behavior → `test/integration/`
+   - CLI entrypoint, env vars, binary I/O → `test/e2e/`
+   - Golden scenario → `test/fixtures/` (and matching assertions)
+3. **Run the relevant suite** before finishing:
+   - Package change → `make test-unit` (or targeted `go test`)
+   - Engine/pipeline → also `make test-integration`
+   - `cmd/` / env / fixtures → also `make test-e2e`
+4. If the developer asks for a change and skips mentioning tests, **remind them** and add the tests anyway unless they explicitly say to skip tests.
+
+## Layer map (do not over-edit)
+
+| Change surface | Primary tests |
+|----------------|---------------|
+| Pure helpers (parser, debounce, prompt, syntax, ai HTTP) | Unit in that package |
+| `engine.Run` / `RunWith` / Options | Integration |
+| `cmd/async-merge`, CLI env wiring | E2E |
+| Fixture merge semantics | Fixtures + integration + E2E |
+
+Do not claim done until the appropriate tests pass or you have called out an explicit, agreed exception.

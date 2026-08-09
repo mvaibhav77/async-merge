@@ -56,10 +56,21 @@ func CheckAndIncrement(key string) error {
 	return saveEntry(key, e)
 }
 
+// SetCacheDirForTest redirects debounce storage. Callers must clear via t.Cleanup.
+func SetCacheDirForTest(dir string) {
+	mu.Lock()
+	defer mu.Unlock()
+	overrideCacheDir = dir
+}
+
 func cacheDir() string {
 	if overrideCacheDir != "" {
 		_ = os.MkdirAll(overrideCacheDir, 0755)
 		return overrideCacheDir
+	}
+	if env := os.Getenv("ASYNC_MERGE_DEBOUNCE_DIR"); env != "" {
+		_ = os.MkdirAll(env, 0755)
+		return env
 	}
 
 	userCache, err := os.UserCacheDir()

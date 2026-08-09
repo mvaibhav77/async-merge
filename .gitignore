@@ -1,5 +1,8 @@
+# Large local billing zoo used by make run-dev (not required for CI).
 testFiles/**
 .env
 main
 dist
 log.txt
+async-merge
+git-async-driver
