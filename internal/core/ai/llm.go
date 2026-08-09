@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"async-merge/internal/core/ui"
@@ -23,6 +24,62 @@ const (
 )
 
 var llmClient = &http.Client{Timeout: llmRequestTimeout}
+
+var (
+	lastUsedMu       sync.Mutex
+	lastUsedProvider string
+	lastUsedModel    string
+)
+
+// LastUsedModel returns the provider/model from the most recent successful ResolveWithLLM call.
+func LastUsedModel() (provider, model string) {
+	lastUsedMu.Lock()
+	defer lastUsedMu.Unlock()
+	return lastUsedProvider, lastUsedModel
+}
+
+// FormatLastUsedModel returns e.g. "groq / llama-3.3-70b-versatile", or "" if unknown.
+func FormatLastUsedModel() string {
+	p, m := LastUsedModel()
+	if p == "" || m == "" {
+		return ""
+	}
+	return p + " / " + m
+}
+
+func setLastUsedModel(provider, model string) {
+	lastUsedMu.Lock()
+	defer lastUsedMu.Unlock()
+	lastUsedProvider = provider
+	lastUsedModel = model
+}
+
+func clearLastUsedModel() {
+	lastUsedMu.Lock()
+	defer lastUsedMu.Unlock()
+	lastUsedProvider = ""
+	lastUsedModel = ""
+}
+
+// ShowModelInUI reports whether terminal output should include the resolved model.
+// Default on for local/dev; set ASYNC_MERGE_SHOW_MODEL=0 to hide.
+func ShowModelInUI() bool {
+	return os.Getenv("ASYNC_MERGE_SHOW_MODEL") != "0"
+}
+
+func groqModelName() string {
+	if m := os.Getenv("GROQ_MODEL"); m != "" {
+		return m
+	}
+	return "llama-3.3-70b-versatile"
+}
+
+func ollamaModelName() string {
+	if m := os.Getenv("OLLAMA_MODEL"); m != "" {
+		return m
+	}
+	return "qwen2.5-coder"
+}
 
 type statusError struct {
 	status int
@@ -68,17 +125,25 @@ type GroqResponse struct {
 }
 
 func ResolveWithLLM(prompt string) (string, error) {
+	clearLastUsedModel()
+
 	if os.Getenv("GROQ_API_KEY") != "" {
 		ui.File("attempting groq API resolution")
 		resolvedCode, err := resolveWithGroqRetry(prompt)
 		if err == nil {
-			ui.File("groq API call succeeded")
+			setLastUsedModel("groq", groqModelName())
+			ui.Filef("groq API call succeeded (model=%s)", groqModelName())
 			return resolvedCode, nil
 		}
 		ui.Filef("groq API call failed (%v); falling back to ollama", err)
 	}
 
-	return resolveWithOllamaRetry(prompt)
+	resolvedCode, err := resolveWithOllamaRetry(prompt)
+	if err == nil {
+		setLastUsedModel("ollama", ollamaModelName())
+		ui.Filef("ollama API call succeeded (model=%s)", ollamaModelName())
+	}
+	return resolvedCode, err
 }
 
 func resolveWithGroqRetry(prompt string) (string, error) {
@@ -102,7 +167,6 @@ func resolveWithOllamaRetry(prompt string) (string, error) {
 	for attempt := 1; attempt <= maxTransportRetries; attempt++ {
 		resolvedCode, err := resolveWithOllamaOnce(prompt)
 		if err == nil {
-			ui.File("ollama API call succeeded")
 			return resolvedCode, nil
 		}
 		lastErr = err
@@ -136,10 +200,7 @@ func isRetriable(err error) bool {
 }
 
 func resolveWithOllamaOnce(prompt string) (string, error) {
-	model := os.Getenv("OLLAMA_MODEL")
-	if model == "" {
-		model = "qwen2.5-coder"
-	}
+	model := ollamaModelName()
 
 	endpoint := os.Getenv("OLLAMA_ENDPOINT")
 	if endpoint == "" {
@@ -194,10 +255,7 @@ func resolveWithGroqOnce(prompt string) (string, error) {
 		return "", fmt.Errorf("GROQ_API_KEY is not set")
 	}
 
-	model := os.Getenv("GROQ_MODEL")
-	if model == "" {
-		model = "llama-3.3-70b-versatile"
-	}
+	model := groqModelName()
 
 	endpoint := os.Getenv("GROQ_ENDPOINT")
 	if endpoint == "" {

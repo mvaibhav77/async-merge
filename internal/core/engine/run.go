@@ -127,7 +127,13 @@ func RunWith(args []string, opts Options) error {
 
 		stopSpinner := ui.StartSpinner("waiting for language model")
 		resolvedCode, resolveErr := opts.Resolver.Resolve(prompt)
-		stopSpinner("language model responded")
+		doneMsg := "language model responded"
+		if ai.ShowModelInUI() {
+			if info := ai.FormatLastUsedModel(); info != "" {
+				doneMsg = fmt.Sprintf("language model responded (%s)", info)
+			}
+		}
+		stopSpinner(doneMsg)
 
 		if resolveErr != nil {
 			reportChunkFailure(i, len(chunks), chunk, resolveErr)
