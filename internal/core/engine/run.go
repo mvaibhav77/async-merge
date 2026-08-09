@@ -25,25 +25,31 @@ func RunWith(args []string, opts Options) error {
 	startTime := time.Now()
 
 	if len(args) < 3 {
-		return fmt.Errorf("async-merge: usage: async-merge <base> <local> <master>")
+		return fmt.Errorf("async-merge: usage: async-merge <base> <local> <master> [pathname]")
 	}
 
 	baseFile := args[0]
 	localFile := args[1]
 	masterFile := args[2]
+	// Git merge drivers get extension-less temp files for %O/%A/%B; %P is the
+	// real worktree path and must be used for language detection / parsers.
+	langPath := localFile
+	if len(args) >= 4 && args[3] != "" {
+		langPath = args[3]
+	}
 
-	if !syntax.IsSupportedLanguage(localFile) {
+	if !syntax.IsSupportedLanguage(langPath) {
 		ui.User("unsupported file type → deferring to standard Git")
 		return fmt.Errorf("async-merge: unsupported file type; fallback to standard Git merge")
 	}
 
-	if err := ui.Init(localFile); err != nil {
+	if err := ui.Init(langPath); err != nil {
 		return fmt.Errorf("async-merge: error: init logging: %w", err)
 	}
 	defer ui.Close()
 
-	ui.User(filepath.Base(localFile))
-	ui.Filef("merge inputs: base=%s local=%s master=%s", baseFile, localFile, masterFile)
+	ui.User(filepath.Base(langPath))
+	ui.Filef("merge inputs: base=%s local=%s master=%s lang=%s", baseFile, localFile, masterFile, langPath)
 
 	baseBytes, localBytes, masterBytes, err := readMergeInputs(baseFile, localFile, masterFile)
 	if err != nil {
@@ -62,7 +68,7 @@ func RunWith(args []string, opts Options) error {
 			return fmt.Errorf("async-merge: error: failed to write mergiraf output: %w", writeErr)
 		}
 
-		if ok, issue := syntax.ValidateSyntax(string(output), localFile); !ok {
+		if ok, issue := syntax.ValidateSyntax(string(output), langPath); !ok {
 			reportSyntaxFailure("structural merge output failed syntax validation", issue)
 			return fmt.Errorf("async-merge: error: mergiraf output failed syntax validation")
 		}
@@ -71,7 +77,7 @@ func RunWith(args []string, opts Options) error {
 		return nil
 	}
 
-	tsParser := syntax.GetSitterParser(localFile)
+	tsParser := syntax.GetSitterParser(langPath)
 	ui.File("mapping clean AST bounding boxes")
 
 	var allBlocks []parser.CodeBlock
@@ -156,14 +162,14 @@ func RunWith(args []string, opts Options) error {
 
 	ui.Filef("final merged content:\n%s", finalContent)
 
-	if ok, issue := syntax.ValidateSyntax(finalContent, localFile); !ok {
+	if ok, issue := syntax.ValidateSyntax(finalContent, langPath); !ok {
 		reportSyntaxFailure("final output failed syntax validation", issue)
 		ui.Userf("  hint: all %d conflict(s) were resolved; no changes written", len(chunks))
 		return fmt.Errorf("async-merge: error: generated output failed final syntax validation")
 	}
 
 	expectedMembers := parser.UnionMemberKeys(baseBlocks, localBlocks, masterBlocks)
-	missing, memberErr := parser.MissingMembers([]byte(finalContent), localFile, expectedMembers)
+	missing, memberErr := parser.MissingMembers([]byte(finalContent), langPath, expectedMembers)
 	if memberErr != nil {
 		ui.Both(fmt.Sprintf("member validation error: %v", memberErr))
 		return fmt.Errorf("async-merge: error: member validation failed: %w", memberErr)
@@ -188,7 +194,28 @@ func RunWith(args []string, opts Options) error {
 	return nil
 }
 
+// RunGitMerge is the Git merge-driver entrypoint.
+// args are Git's %O %A %B [%P] (base, current, other, optional pathname) without
+// the program name. Configure as: git-async-driver %O %A %B %P
+// Returns 0 on success, 1 on any failure (fail-closed so Git keeps conflict markers).
+// LLM credentials are BYOK via process environment (no .env autoload in the driver).
 func RunGitMerge(args []string) int {
+	return runGitMerge(args, Run)
+}
+
+func runGitMerge(args []string, merge func([]string) error) int {
+	if len(args) < 3 {
+		fmt.Fprintln(os.Stderr, "async-merge: git driver usage: <base> <local> <other> [pathname]")
+		return 1
+	}
+	n := 3
+	if len(args) >= 4 {
+		n = 4
+	}
+	if err := merge(args[:n]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	return 0
 }
 

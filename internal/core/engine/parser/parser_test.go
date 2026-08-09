@@ -347,6 +347,53 @@ func TestResolveScopeInConflictBlock(t *testing.T) {
 	}
 }
 
+func TestTrimOrphanTailClosers_TemplateLiteralKeepsClose(t *testing.T) {
+	// Regression: ${name} contains { } and used to look like a balanced whole-function
+	// replacement, which stripped the real closing brace after a single-line return.
+	resolved := []string{
+		"  return `Hi there, ${name} — from master.` + ` Hello, ${name}!` + ` Greetings, ${name} — from async-merge-other.`;",
+	}
+	after := []string{"}", ""}
+
+	trimmed := trimOrphanTailClosers(resolved, after)
+	if len(trimmed) == 0 || strings.TrimSpace(trimmed[0]) != "}" {
+		t.Fatalf("function closing brace should remain after template-literal return, got %v", trimmed)
+	}
+}
+
+func TestApplyResolutions_TemplateLiteralReturnKeepsFunctionClose(t *testing.T) {
+	content := "/** smoke */\n" +
+		"export function greet(name: string): string {\n" +
+		"<<<<<<< HEAD\n" +
+		"  return `Hi there, ${name} — from master.`;\n" +
+		"||||||| base\n" +
+		"  return `Hello, ${name}!`;\n" +
+		"=======\n" +
+		"  return `Greetings, ${name} — from async-merge-other.`;\n" +
+		">>>>>>> master\n" +
+		"}\n"
+
+	chunks := ExtractChunks(content, nil)
+	if len(chunks) != 1 {
+		t.Fatalf("expected 1 chunk, got %d", len(chunks))
+	}
+	resolved := []string{
+		"return `Hi there, ${name} — from master.` + ` Hello, ${name}!` + ` Greetings, ${name} — from async-merge-other.`;",
+	}
+	result, err := ApplyResolutions(content, chunks, resolved)
+	if err != nil {
+		t.Fatalf("ApplyResolutions: %v", err)
+	}
+	open := strings.Count(stripJSStrings(result), "{")
+	closeN := strings.Count(stripJSStrings(result), "}")
+	if open != closeN {
+		t.Fatalf("unbalanced braces open=%d close=%d:\n%s", open, closeN, result)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(result), "}") {
+		t.Fatalf("expected file to end with function close:\n%s", result)
+	}
+}
+
 func TestTrimOrphanTailClosers_BalancedFunction(t *testing.T) {
 	resolved := strings.Split(`public async processPayment(user: User): Promise<boolean> {
     while (attempts < 3) {
