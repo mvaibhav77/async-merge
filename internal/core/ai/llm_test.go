@@ -53,6 +53,41 @@ func TestResolveWithGroqOnce_Timeout(t *testing.T) {
 	}
 }
 
+func TestResolveWithLLM_RecordsGroqModel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"return 1;"}}]}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("GROQ_API_KEY", "test-key")
+	t.Setenv("GROQ_ENDPOINT", srv.URL)
+	t.Setenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+
+	_, err := ResolveWithLLM("prompt")
+	if err != nil {
+		t.Fatalf("ResolveWithLLM: %v", err)
+	}
+	provider, model := LastUsedModel()
+	if provider != "groq" || model != "llama-3.3-70b-versatile" {
+		t.Fatalf("LastUsedModel() = %q / %q", provider, model)
+	}
+	if got := FormatLastUsedModel(); got != "groq / llama-3.3-70b-versatile" {
+		t.Fatalf("FormatLastUsedModel() = %q", got)
+	}
+}
+
+func TestShowModelInUI_DefaultOn(t *testing.T) {
+	t.Setenv("ASYNC_MERGE_SHOW_MODEL", "")
+	if !ShowModelInUI() {
+		t.Fatal("expected show model on by default")
+	}
+	t.Setenv("ASYNC_MERGE_SHOW_MODEL", "0")
+	if ShowModelInUI() {
+		t.Fatal("expected show model off when ASYNC_MERGE_SHOW_MODEL=0")
+	}
+}
+
 func TestResolveWithLLM_NoAPIKeys(t *testing.T) {
 	os.Unsetenv("GROQ_API_KEY")
 	t.Setenv("OLLAMA_ENDPOINT", "http://127.0.0.1:1")

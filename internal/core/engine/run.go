@@ -119,8 +119,19 @@ func Run(args []string) error {
 		prompt := ai.BuildChunkPrompt(chunk.Path, chunk.ContextBefore, chunk.ContextAfter, chunk.TargetCode)
 
 		stopSpinner := ui.StartSpinner("waiting for language model")
+<<<<<<< Updated upstream
 		resolvedCode, resolveErr := ai.ResolveWithLLM(prompt)
 		stopSpinner("language model responded")
+=======
+		resolvedCode, resolveErr := opts.Resolver.Resolve(prompt)
+		doneMsg := "language model responded"
+		if ai.ShowModelInUI() {
+			if info := ai.FormatLastUsedModel(); info != "" {
+				doneMsg = fmt.Sprintf("language model responded (%s)", info)
+			}
+		}
+		stopSpinner(doneMsg)
+>>>>>>> Stashed changes
 
 		if resolveErr != nil {
 			reportChunkFailure(i, len(chunks), chunk, resolveErr)
