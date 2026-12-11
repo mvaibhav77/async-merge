@@ -1,5 +1,7 @@
 // Package agent is a small merge-resolution agent built in learning phases.
 //
-// Phase B1 (this commit): Message list as working memory, ScriptedModel,
-// and Loop.Run with success / step-cap fail closed.
+// Phase B1: Message list as working memory, ScriptedModel, Loop.Run
+// (success / step-cap fail closed).
+// Phase B2: validate_syntax tool wrapping syntax.ValidateSyntax.
 package agent
+
