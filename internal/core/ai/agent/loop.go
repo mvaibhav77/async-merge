@@ -1,18 +1,25 @@
 package agent
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 const defaultMaxSteps = 8
 
 // Loop owns the execution cage: model step → tools → append to memory →
-// repeat until a final answer or fail closed (step cap).
+// repeat until success or fail closed (step cap).
 //
 // Phase B1: success = model returned a final answer (no tool calls).
-// Later phases add plan/syntax checks before accepting that answer.
+// Phase B3: if Plan is set, success also requires plan symbols present.
 type Loop struct {
 	Model    Model
 	Tools    []Tool
 	MaxSteps int
+
+	// Plan, when set, is checked after a candidate final answer. Missing
+	// symbols are fed back as a user message so the loop continues (soft).
+	Plan *Plan
 }
 
 // Run starts from messages (working memory) and returns the final answer
@@ -46,10 +53,29 @@ func (l *Loop) Run(messages []Message) (final string, history []Message, err err
 			continue
 		}
 
-		// Phase B1 success stop: model produced a final answer.
+		// Candidate final: enforce plan success criteria before accepting.
+		if miss := planMissMessage(l.Plan, result.Content); miss != "" {
+			history = append(history, Message{Role: RoleUser, Content: miss})
+			continue
+		}
+
 		return result.Content, history, nil
 	}
 
 	// Fail closed: step cap (a reason for fail closed, not a separate stop type).
 	return "", history, fmt.Errorf("agent: exceeded max steps (%d)", max)
+}
+
+func planMissMessage(plan *Plan, code string) string {
+	if plan == nil {
+		return ""
+	}
+	missing := plan.Missing(code)
+	if len(missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(
+		"Plan check failed: the answer is missing required symbols: %s. Keep them and try again.",
+		strings.Join(missing, ", "),
+	)
 }
