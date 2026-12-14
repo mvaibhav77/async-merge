@@ -39,7 +39,9 @@ func ValidateSyntaxTool(filename string) Tool {
 			if err != nil {
 				return "", err
 			}
-			ok, issue := syntax.ValidateSyntax(code, filename)
+			// Wrap fragments so tree-sitter can parse a return/statement body.
+			check := "function __async_merge_check() {\n" + code + "\n}\n"
+			ok, issue := syntax.ValidateSyntax(check, filename)
 			if ok {
 				return "ok", nil
 			}

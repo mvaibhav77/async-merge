@@ -5,6 +5,7 @@ import (
 	"os/exec"
 
 	"async-merge/internal/core/ai"
+	"async-merge/internal/core/ai/agent"
 )
 
 // StructuralMergeFunc runs a structural merge (normally mergiraf).
@@ -17,6 +18,13 @@ type Options struct {
 	Resolver        ai.Resolver
 	StructuralMerge StructuralMergeFunc
 	SkipDebounce    bool
+
+	// UseAgent runs the agent loop per chunk instead of one-shot Resolve.
+	// DefaultOptions sets this from ASYNC_MERGE_AGENT=1.
+	UseAgent bool
+
+	// AgentModel is used when UseAgent is true. Nil → ResolveModel over Resolver.
+	AgentModel agent.Model
 }
 
 func DefaultOptions() Options {
@@ -24,6 +32,7 @@ func DefaultOptions() Options {
 		Resolver:        ai.DefaultResolver,
 		StructuralMerge: runMergiraf,
 		SkipDebounce:    false,
+		UseAgent:        agent.Enabled(),
 	}
 }
 

@@ -61,6 +61,33 @@ func TestLoop_ToolResultStaysInWorkingMemory(t *testing.T) {
 	}
 }
 
+func TestLoop_VerifyFinalSoftContinue(t *testing.T) {
+	model := NewScriptedModel(
+		StepResult{Content: "bad"},
+		StepResult{Content: "good"},
+	)
+	loop := &Loop{
+		Model:    model,
+		MaxSteps: 4,
+		VerifyFinal: func(code string) string {
+			if code != "good" {
+				return "not good yet"
+			}
+			return ""
+		},
+	}
+	final, _, err := loop.Run([]Message{{Role: RoleUser, Content: "go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final != "good" {
+		t.Fatalf("final = %q", final)
+	}
+	if model.StepsUsed() != 2 {
+		t.Fatalf("StepsUsed = %d", model.StepsUsed())
+	}
+}
+
 func TestLoop_MaxStepsFailClosed(t *testing.T) {
 	model := NewScriptedModel(
 		StepResult{

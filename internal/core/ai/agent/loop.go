@@ -20,6 +20,10 @@ type Loop struct {
 	// Plan, when set, is checked after a candidate final answer. Missing
 	// symbols are fed back as a user message so the loop continues (soft).
 	Plan *Plan
+
+	// VerifyFinal, when set, runs after Plan checks. A non-empty string is a
+	// failure message (soft continue). Used for syntax (and later members).
+	VerifyFinal func(code string) string
 }
 
 // Run starts from messages (working memory) and returns the final answer
@@ -53,10 +57,19 @@ func (l *Loop) Run(messages []Message) (final string, history []Message, err err
 			continue
 		}
 
-		// Candidate final: enforce plan success criteria before accepting.
+		// Candidate final: enforce plan, then VerifyFinal, before accepting.
 		if miss := planMissMessage(l.Plan, result.Content); miss != "" {
 			history = append(history, Message{Role: RoleUser, Content: miss})
 			continue
+		}
+		if l.VerifyFinal != nil {
+			if issue := l.VerifyFinal(result.Content); issue != "" {
+				history = append(history, Message{
+					Role:    RoleUser,
+					Content: "Verification failed: " + issue + "\nFix the code and try again.",
+				})
+				continue
+			}
 		}
 
 		return result.Content, history, nil

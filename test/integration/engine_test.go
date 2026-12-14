@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"async-merge/internal/core/ai"
+	"async-merge/internal/core/ai/agent"
 	"async-merge/internal/core/engine"
 )
 
@@ -69,6 +70,55 @@ func TestRunWith_OfflineSingleConflict(t *testing.T) {
 	err = engine.RunWith([]string{base, local, master}, engine.Options{
 		Resolver:     resolver,
 		SkipDebounce: true,
+		StructuralMerge: func(_, _, _ string) ([]byte, error) {
+			return conflict, errors.New("simulated structural conflict")
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunWith: %v", err)
+	}
+
+	got, err := os.ReadFile(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(got)) != strings.TrimSpace(string(want)) {
+		t.Fatalf("merged local mismatch\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRunWith_AgentMode_ScriptedModel(t *testing.T) {
+	fx := fixtureDir(t)
+	work := t.TempDir()
+
+	base := filepath.Join(work, "base.ts")
+	local := filepath.Join(work, "local.ts")
+	master := filepath.Join(work, "master.ts")
+	copyFixture(t, filepath.Join(fx, "base.ts"), base)
+	copyFixture(t, filepath.Join(fx, "local.ts"), local)
+	copyFixture(t, filepath.Join(fx, "master.ts"), master)
+
+	conflict, err := os.ReadFile(filepath.Join(fx, "conflict.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(fx, "want.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	model := agent.NewScriptedModel(
+		agent.StepResult{Content: `return "hi " + name;`},
+	)
+
+	err = engine.RunWith([]string{base, local, master}, engine.Options{
+		SkipDebounce: true,
+		UseAgent:     true,
+		AgentModel:   model,
+		Resolver: ai.ResolveFunc(func(string) (string, error) {
+			t.Fatal("one-shot Resolver should not run in agent mode with AgentModel set")
+			return "", errors.New("unreachable")
+		}),
 		StructuralMerge: func(_, _, _ string) ([]byte, error) {
 			return conflict, errors.New("simulated structural conflict")
 		},

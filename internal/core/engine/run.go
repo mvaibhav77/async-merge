@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"async-merge/internal/core/ai"
+	"async-merge/internal/core/ai/agent"
 	"async-merge/internal/core/debounce"
 	"async-merge/internal/core/engine/parser"
 	"async-merge/internal/core/syntax"
@@ -124,6 +125,15 @@ func RunWith(args []string, opts Options) error {
 	}
 
 	var resolvedStrings []string
+	fileMem := &agent.FileMemory{}
+	agentModel := opts.AgentModel
+	if opts.UseAgent && agentModel == nil {
+		agentModel = &agent.ResolveModel{Resolve: opts.Resolver.Resolve}
+	}
+	if opts.UseAgent {
+		ui.User("  agent mode on (ASYNC_MERGE_AGENT=1)")
+		ui.File("resolving conflicts with agent loop")
+	}
 
 	for i, chunk := range chunks {
 		ui.Userf("  resolving  %d/%d  %s", i+1, len(chunks), chunk.Path)
@@ -132,11 +142,26 @@ func RunWith(args []string, opts Options) error {
 		prompt := ai.BuildChunkPrompt(chunk.Path, chunk.ContextBefore, chunk.ContextAfter, chunk.TargetCode)
 
 		stopSpinner := ui.StartSpinner("waiting for language model")
-		resolvedCode, resolveErr := opts.Resolver.Resolve(prompt)
+		var resolvedCode string
+		var resolveErr error
+		if opts.UseAgent {
+			resolvedCode, resolveErr = agent.ResolveChunk(agent.ChunkInput{
+				Prompt:     prompt,
+				TargetCode: chunk.TargetCode,
+				Filename:   langPath,
+				Memory:     fileMem,
+				Model:      agentModel,
+			})
+		} else {
+			resolvedCode, resolveErr = opts.Resolver.Resolve(prompt)
+		}
 		doneMsg := "language model responded"
+		if opts.UseAgent {
+			doneMsg = "agent loop finished"
+		}
 		if ai.ShowModelInUI() {
 			if info := ai.FormatLastUsedModel(); info != "" {
-				doneMsg = fmt.Sprintf("language model responded (%s)", info)
+				doneMsg = fmt.Sprintf("%s (%s)", doneMsg, info)
 			}
 		}
 		stopSpinner(doneMsg)
