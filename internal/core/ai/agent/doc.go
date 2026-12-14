@@ -4,5 +4,7 @@
 // (success / step-cap fail closed).
 // Phase B2: validate_syntax tool wrapping syntax.ValidateSyntax.
 // Phase B3: Plan defines success criteria; Loop verifies before accept.
+// Phase B4: FileMemory carries short decisions into the next chunk.
 package agent
+
 
