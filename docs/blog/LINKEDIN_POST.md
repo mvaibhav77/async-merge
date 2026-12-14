@@ -4,30 +4,26 @@ Copy/paste and swap in your blog URL when published:
 
 ---
 
-I upgraded a real merge tool from a **one-shot LLM call** to a small **agentic loop** — and wrote up what I learned.
+I upgraded a real **Git merge driver** from a one-shot LLM call to a bounded **agentic loop** — and wrote up why that pattern fits this kind of tool.
 
-async-merge used to: build a prompt → call the model once → validate the file later.  
-Strong prompts. Fail-closed for Git. But the model never saw *why* a merge failed.
+async-merge already had strong checks (syntax, AST/members) and fail-closed behavior. The old path called the model once per conflict and only validated *after*. If something failed, the model never saw why.
 
-Now (opt-in): plan → act → observe → continue inside a step cap.  
-Working memory is the message list. Tools run in our code. Success criteria are checked by us — not “the model pinky-promise.”
+Agentic mode (`ASYNC_MERGE_AGENT=1`) turns those checks into observations inside a loop: plan → act → observe → continue, with a step cap. Same safety cage. Better repair.
 
-Biggest lesson: **agents aren’t longer prompts. They’re a loop you own.**
+Biggest lesson: **agents aren’t longer prompts. They’re a loop you own — and merge tools already have the perfect tools for that loop.**
 
-I learned theory first (loop, memory, tools, plan), then implemented it in Go step by step, then wired it behind `ASYNC_MERGE_AGENT=1` so the default stays one-shot.
-
-Short demo + write-up:  
+Demo (~80s, readable pace) + write-up:  
 👉 [BLOG_URL]
 
 #AI #Agents #SoftwareEngineering #Golang #Git #BuildInPublic
 
 ---
 
-## Short variant (~half length)
+## Short variant
 
 I turned a one-shot LLM merge helper into a bounded agent loop.
 
-Same product goal (git merge → done). Different control structure: plan, tools, message memory, step-cap fail closed.
+Why it fits: merge drivers already have ground-truth checks (syntax, members) and fail-closed rules. Those become observe + retry inside a step cap.
 
 Lesson: agents ≠ longer prompts. They’re a loop your code runs.
 
