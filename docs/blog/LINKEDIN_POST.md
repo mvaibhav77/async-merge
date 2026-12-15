@@ -4,16 +4,16 @@ Copy/paste and swap in your blog URL when published:
 
 ---
 
-I upgraded a real **Git merge driver** from a one-shot LLM call to a bounded **agentic loop** — and wrote up why that pattern fits this kind of tool.
+I upgraded a real Git merge driver from a one-shot LLM call to a bounded agentic loop. Then I wrote up why that pattern fits this kind of tool.
 
-async-merge already had strong checks (syntax, AST/members) and fail-closed behavior. The old path called the model once per conflict and only validated *after*. If something failed, the model never saw why.
+async-merge already had strong checks (syntax, AST/members) and fail-closed behavior. The old path called the model once per conflict and only validated after. If something failed, the model never saw why.
 
-Agentic mode (`ASYNC_MERGE_AGENT=1`) turns those checks into observations inside a loop: plan → act → observe → continue, with a step cap. Same safety cage. Better repair.
+Agentic mode (`ASYNC_MERGE_AGENT=1`) turns those checks into observations inside a loop: plan, act, observe, continue. There’s a step cap. Same safety cage. Better repair.
 
-Biggest lesson: **agents aren’t longer prompts. They’re a loop you own — and merge tools already have the perfect tools for that loop.**
+The biggest lesson for me: agents aren’t longer prompts. They’re a loop you own. And merge tools already have the perfect tools for that loop.
 
-Demo (~80s, readable pace) + write-up:  
-👉 [BLOG_URL]
+Demo (about 80s, readable pace) and write-up:
+[BLOG_URL]
 
 #AI #Agents #SoftwareEngineering #Golang #Git #BuildInPublic
 
@@ -25,6 +25,6 @@ I turned a one-shot LLM merge helper into a bounded agent loop.
 
 Why it fits: merge drivers already have ground-truth checks (syntax, members) and fail-closed rules. Those become observe + retry inside a step cap.
 
-Lesson: agents ≠ longer prompts. They’re a loop your code runs.
+Lesson: agents are not longer prompts. They’re a loop your code runs.
 
 Demo + blog: [BLOG_URL]

@@ -1,12 +1,12 @@
 # From one-shot LLM to an agentic merge loop
 
-*How I upgraded async-merge — and why an agent loop is a natural fit for a fail-closed Git merge driver.*
+How I upgraded async-merge, and why an agent loop actually makes sense for a fail-closed Git merge driver.
 
 ![Demo poster](./async-merge-agentic-demo-poster.png)
 
 <video src="./async-merge-agentic-demo.mp4" controls width="100%"></video>
 
-*~80s silent walkthrough (read-friendly pace): product problem → one-shot gap → why agents fit merge checks → loop repair → takeaway.*
+About 80 seconds, silent, paced so you can read the slides. Walks through the product problem, what one-shot misses, why agents fit merge checks, a repair loop, and the takeaway.
 
 ![Why agentic fits](./why-agentic-fits.png)
 
@@ -14,39 +14,39 @@
 
 ## Where we started
 
-[async-merge](https://github.com/mvaibhav77/async-merge) helps Git resolve conflicts. For each conflict chunk it used to:
+[async-merge](https://github.com/mvaibhav77/async-merge) helps Git resolve conflicts. For each conflict chunk the flow used to look like this:
 
-1. Build a strong prompt  
-2. Call the model **once** (`Resolve(prompt)`)  
-3. Save the string  
-4. After **all** chunks: stitch, then syntax + member checks  
+1. Build a strong prompt
+2. Call the model **once** (`Resolve(prompt)`)
+3. Save the string
+4. After **all** chunks, stitch the file and run syntax plus member checks
 
-That is a **prompt-calling** app. Fail-closed was right for a merge driver (never write bad code). The gap: when checks failed, the model never saw *why*, so it could not help fix the draft.
+That’s a prompt-calling app. Fail-closed was still the right call for a merge driver. You never want bad code written to disk. The annoying part was different. When those checks failed, the model never saw *why*, so it had no way to help fix the draft.
 
 ---
 
 ## Why an agentic loop fits *this* tool
 
-Merge drivers are not chatbots. They already have **ground-truth checks**:
+Merge drivers are not chatbots. They already ship with ground-truth checks:
 
-- tree-sitter syntax validation  
+- tree-sitter syntax validation
 - AST / member guards (“did we drop a method from either side?”)
 
-Those checks are exactly what an agent should **observe**. Turning them into tools (or post-answer verifiers) means:
+Those checks are exactly what an agent should observe. Once you turn them into tools (or into verifiers that run after a candidate answer), the shape of the system changes:
 
 | Without a loop | With a loop |
 |----------------|-------------|
-| Check fails after the fact → discard merge | Check fails → append error → model retries |
+| Check fails after the fact, discard the merge | Check fails, append the error, model retries |
 | One chance per chunk | Bounded chances (step cap) |
-| Prompt hope (“keep both sides”) | Plan checklist your **code** enforces |
+| Hope the prompt said “keep both sides” | A plan checklist your **code** enforces |
 
-Also:
+A few more reasons this product was a good fit:
 
-- Conflicts are **small, local** tasks — good for short plans (`keep retry`, `keep timeout`)  
-- Product is already **fail-closed** — step cap maps cleanly to “give up, leave markers”  
-- Multiple conflicts in one file benefit from **file memory** (short decision lines), not dumping full tool traces
+- Conflicts are small and local, so short plans work (`keep retry`, `keep timeout`)
+- The product is already fail-closed, so a step cap maps cleanly to “give up and leave markers”
+- Multiple conflicts in one file benefit from file memory (short decision lines), without dumping full tool traces into the next prompt
 
-So agentic mode is not “AI for AI’s sake.” It reuses the safety machinery we already trusted, *inside* the resolve step.
+Agentic mode is not “AI for AI’s sake.” It reuses the safety machinery we already trusted, but moves it *inside* the resolve step.
 
 ![One-shot vs agentic](./oneshot-vs-agentic.png)
 
@@ -63,29 +63,29 @@ So agentic mode is not “AI for AI’s sake.” It reuses the safety machinery 
 | Across chunks | Independent | Decision lines (file memory) |
 | Stop | Single return | Success or fail closed (step cap) |
 
-**Walkthrough:** model returns only `retry` → plan check fails (soft) → model sees “missing timeout” → returns both → accept → remember decision for the next chunk.
+Quick walkthrough. The model returns only `retry`. The plan check fails (soft). The model sees “missing timeout.” It returns both. We accept the chunk and remember that decision for the next conflict.
 
 ---
 
 ## How I learned it
 
-Theory first, then code one piece at a time:
+I did theory first, then code one piece at a time:
 
-1. LLM call vs agent  
-2. Loop + stop outcomes (success / fail closed)  
-3. Working memory = message list  
-4. Tools (model asks; code runs; append results)  
-5. Plan = success criteria  
-6. File memory across chunks  
+1. LLM call vs agent
+2. Loop + stop outcomes (success / fail closed)
+3. Working memory = message list
+4. Tools (model asks, code runs, results get appended)
+5. Plan = success criteria
+6. File memory across chunks
 
-Then wire behind a flag so default stays one-shot.
+Then I wired it behind a flag so the default stayed one-shot.
 
 ---
 
 ## Try it
 
 ```bash
-# default — one-shot
+# default, one-shot
 ./async-merge base.ts local.ts master.ts
 
 # agentic loop
@@ -101,11 +101,11 @@ Core package: `internal/core/ai/agent`.
 
 ## What I’d tell past me
 
-- Agents are a **control structure**, not vibes  
-- Soft failure ≠ fail closed  
-- If a check isn’t in the messages, the agent didn’t observe it  
-- Your existing validators are the best first tools  
+- Agents are a control structure, not vibes
+- Soft failure is not the same thing as fail closed
+- If a check never lands in the messages, the agent did not observe it
+- Your existing validators are usually the best first tools
 
 ---
 
-*Built on async-merge. Demo video is silent so you can read every slide.*
+Built on async-merge. The demo video is silent so you can actually read every slide.
